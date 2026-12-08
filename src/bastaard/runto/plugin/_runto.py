@@ -1,0 +1,314 @@
+"""Bastaard runto plugin: walk to an area or a room by the owner's rules."""
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from bastproxy.libs.logger import log_to
+from bastproxy.libs.records import (
+    NetworkData,
+    NetworkDataLine,
+    SendDataDirectlyToClient,
+    SendDataDirectlyToMud,
+)
+from bastproxy.plugins._baseplugin import BasePlugin, RegisterPluginHook
+from bastproxy.plugins.core.commands import AddArgument, AddCommand, AddParser, CommandResult
+from bastproxy.plugins.core.events import RegisterToEvent
+
+from ..libs import (
+    ANYWHERE,
+    DEFAULT_LEVEL,
+    DEFAULT_RULES,
+    DEFAULT_STARTROOMS,
+    DEFAULT_TIER,
+    HOLE_COMMAND,
+    HOLE_ROOM,
+    PORTAL_ITYPE,
+    SETTING_RULES,
+    SETTING_STARTROOMS,
+    MapView,
+    Plan,
+    RuleError,
+    canonical,
+    hole_touid,
+    int_or,
+    needs_hole,
+    parse_rules,
+    parse_startrooms,
+    resolve,
+    rules_problem,
+    rules_text,
+    should_record,
+    startrooms_problem,
+    startrooms_text,
+)
+
+MAPPER = "plugins.client.mapper"
+API_EQ_FIND = "plugins.aardwolf.eq:item.find.by.name"
+API_EQ_GET = "plugins.aardwolf.eq:item.get"
+GMCP_LEVEL = "char.status.level"
+GMCP_TIER = "char.base.tier"
+EVENT_ROOM_ARRIVED = "ev_plugins.client.mapper_room_arrived"
+EVENT_WALK_DONE = "ev_plugins.client.mapper_walk_done"
+EVENT_WALK_FAILED = "ev_plugins.client.mapper_walk_failed"
+EVENT_DISCONNECT = "ev_libs.net.mud_muddisconnect"
+
+
+class _ApiMap(MapView):
+    """The map and the character, read through the plugin's API."""
+
+    def __init__(self, plugin: "RuntoPlugin") -> None:
+        self._plugin = plugin
+
+    def _map(self, name: str) -> Callable[..., Any]:
+        result: Callable[..., Any] = self._plugin.api(f"{MAPPER}:{name}")
+        return result
+
+    def areas(self) -> list[dict[str, Any]]:
+        """Return the areas of the map."""
+        result: list[dict[str, Any]] = self._map("area.list")()
+        return result
+
+    def room(self, uid: str) -> dict[str, Any] | None:
+        """Return a room, or None."""
+        result: dict[str, Any] | None = self._map("room.get")(uid)
+        return result
+
+    def rooms_in(self, area: str) -> list[str]:
+        """Return the uids of the rooms of an area."""
+        rooms: list[dict[str, Any]] = self._map("room.list")(area=area)
+        return [str(room["uid"]) for room in rooms]
+
+    def note(self, uid: str) -> str | None:
+        """Return the note of a room, or None."""
+        result: str | None = self._map("room.note.get")(uid)
+        return result
+
+    def portals(self) -> list[dict[str, Any]]:
+        """Return the exits that leave from ``*``."""
+        result: list[dict[str, Any]] = self._map("exit.list")(ANYWHERE[0])
+        return result
+
+    def owns_item(self, name: str) -> bool:
+        """Return True when eq knows a portal item with exactly this name."""
+        if not self._plugin.api("libs.api:api.exists")(API_EQ_FIND):
+            return False
+        items: list[dict[str, Any]] = self._plugin.api(API_EQ_FIND)(name)
+        return any(item.get("itype") == PORTAL_ITYPE and item.get("name") == name for item in items)
+
+    def owns_serial(self, serial: object) -> bool:
+        """Return True when eq knows an item with this serial."""
+        if not self._plugin.api("libs.api:api.exists")(API_EQ_GET):
+            return False
+        return self._plugin.api(API_EQ_GET)(serial) is not None
+
+
+class RuntoPlugin(BasePlugin):
+    """Walk to an area or a room; the rules and start rooms are settings."""
+
+    @RegisterPluginHook("__init__")
+    def _phook_init_plugin(self) -> None:
+        """Start with no first trip through the Vidblain hole pending."""
+        self._pending: tuple[str, bool] | None = None
+
+    @RegisterPluginHook("after_load")
+    def _phook_initialize(self) -> None:
+        """Add the rules and start rooms settings."""
+        add = self.api("plugins.core.settings:setting.add")
+        add(
+            self.plugin_id,
+            SETTING_RULES,
+            canonical(DEFAULT_RULES),
+            rules_text,
+            "area keyword to clauses of from, to, item and go; the first match wins",
+            nocolor=True,
+            validator=rules_problem,
+        )
+        add(
+            self.plugin_id,
+            SETTING_STARTROOMS,
+            canonical(DEFAULT_STARTROOMS),
+            startrooms_text,
+            "area keyword to the room runto uses when it has no better one",
+            nocolor=True,
+            validator=startrooms_problem,
+        )
+
+    # helpers
+
+    def _args(self) -> dict[str, Any]:
+        """Return the arguments of the running command."""
+        args = self.api("plugins.core.commands:command.current.args.get")()
+        return dict(args) if args else {}
+
+    def _map(self, name: str) -> Callable[..., Any]:
+        """Return an API of the core mapper."""
+        result: Callable[..., Any] = self.api(f"{MAPPER}:{name}")
+        return result
+
+    def _setting(self, name: str) -> object:
+        """Return the value of a setting."""
+        value: object = self.api("plugins.core.settings:setting.get")(self.plugin_id, name)
+        return value
+
+    def _record(self) -> dict[str, Any]:
+        """Return the record of the current event."""
+        return dict(self.api("plugins.core.events:event.current.record.get")() or {})
+
+    def _gmcp(self, path: str) -> object:
+        """Return a GMCP value."""
+        return self.api("libs.net.protocols:gmcp.value.get")(path)
+
+    def _send_to_mud(self, line: str) -> None:
+        """Send a line straight to the mud."""
+        SendDataDirectlyToMud(NetworkData([line], owner_id=f"{self.plugin_id}:send"))()
+
+    def _client(self, line: str) -> None:
+        """Send a line to the clients."""
+        data = NetworkData(
+            [NetworkDataLine(line, preamble=False)], owner_id=f"{self.plugin_id}:notice"
+        )
+        SendDataDirectlyToClient(data)()
+
+    def _area_of(self, uid: str | None) -> str | None:
+        """Return the area keyword of a room, or None."""
+        if uid is None:
+            return None
+        room = self._map("room.get")(uid)
+        return str(room["area"]).lower() if room and room.get("area") else None
+
+    def _hole_known(self) -> bool:
+        """Return True when the Vidblain hole exit leads somewhere."""
+        return hole_touid(self._map("exit.list")(HOLE_ROOM)) is not None
+
+    # going
+
+    def _go(self, arg: str, noportal: bool) -> CommandResult:
+        """Choose and start the walk for a runto or gr argument."""
+        try:
+            rules = parse_rules(self._setting(SETTING_RULES))
+            startrooms = parse_startrooms(self._setting(SETTING_STARTROOMS))
+        except RuleError as exc:
+            return CommandResult(False, [f"runto: the settings are not valid: {exc}"])
+        current = self._map("room.current.get")()
+        plan = resolve(
+            arg,
+            noportal=noportal,
+            view=_ApiMap(self),
+            current=current,
+            rules=rules,
+            startrooms=startrooms,
+            level=int_or(self._gmcp(GMCP_LEVEL), DEFAULT_LEVEL),
+            tier=int_or(self._gmcp(GMCP_TIER), DEFAULT_TIER),
+        )
+        log_to(self.plugin_id, logging.DEBUG, "runto %r: %s", arg, plan)
+        return self._act(plan, arg, current)
+
+    def _act(self, plan: Plan, arg: str, current: str | None) -> CommandResult:
+        """Carry out a plan."""
+        if plan.action == "mud":
+            self._send_to_mud(plan.mud)
+            return CommandResult(True, [f"runto: no mapped room for '{arg}'; sent '{plan.mud}'"])
+        if plan.action == "missing":
+            return CommandResult(False, [f"runto: room {plan.target} is not in the map"])
+        if plan.action == "here" or plan.target is None:
+            return CommandResult(True, [f"runto: already in room {plan.target}"])
+        target = plan.target
+        if needs_hole(plan.area, self._area_of(current), self._hole_known()):
+            self._pending = (target, plan.portals)
+            if current == HOLE_ROOM:
+                self._send_to_mud(HOLE_COMMAND)
+                return CommandResult(True, [f"runto: entering the hole on the way to {target}"])
+            if self._map("walk.start")(HOLE_ROOM, portals=plan.portals, recalls=True):
+                return CommandResult(True, [f"runto: walking to the hole, then to {target}"])
+            self._pending = None
+            return CommandResult(False, ["runto: the current room is not known"])
+        if self._map("walk.start")(target, portals=plan.portals, recalls=True):
+            return CommandResult(True, [f"runto: walking to room {target}"])
+        return CommandResult(False, ["runto: the current room is not known"])
+
+    # commands
+
+    @AddCommand()
+    @AddParser(description="walk to an area or a room, or send runto to the mud")
+    @AddArgument("target", help="an area keyword or name, or a room number", nargs="+")
+    @AddArgument("-n", "--noportal", help="do not use portals", action="store_true")
+    def _command_runto(self) -> CommandResult:
+        """Walk to an area by the rules, a room by number, or send runto to the mud."""
+        args = self._args()
+        return self._go(" ".join(args.get("target") or []), bool(args.get("noportal")))
+
+    @AddCommand()
+    @AddParser(description="walk to a room by number")
+    @AddArgument("uid", help="the room number")
+    def _command_gr(self) -> CommandResult:
+        """Walk to a room by number, applying the rule of its area."""
+        return self._go(str(self._args().get("uid", "")), False)
+
+    @AddCommand()
+    @AddParser(description="make the current room the start room of its area")
+    def _command_setstart(self) -> CommandResult:
+        """Store the current room as the start room of the area it is in."""
+        uid = self._map("room.current.get")()
+        if uid is None or not str(uid).isdigit() or int(uid) < 1:
+            return CommandResult(False, ["setstart: the current room is not known"])
+        area = self._area_of(uid)
+        if area is None:
+            return CommandResult(False, [f"setstart: room {uid} is not in the map"])
+        try:
+            rooms = parse_startrooms(self._setting(SETTING_STARTROOMS))
+        except RuleError as exc:
+            return CommandResult(False, [f"setstart: the setting is not valid: {exc}"])
+        rooms[area] = int(uid)
+        try:
+            self.api("plugins.core.settings:setting.set")(
+                self.plugin_id, SETTING_STARTROOMS, canonical(rooms)
+            )
+        except ValueError as exc:
+            return CommandResult(False, [f"setstart: {exc}"])
+        return CommandResult(True, [f"Zone: {area} now has start room of {uid}"])
+
+    # the Vidblain hole
+
+    def _landings(self) -> set[str]:
+        """Return the rooms portals and recalls lead to."""
+        return {
+            str(exit_.get("touid"))
+            for anywhere in ANYWHERE
+            for exit_ in self._map("exit.list")(anywhere)
+        }
+
+    @RegisterToEvent(event_name=EVENT_ROOM_ARRIVED)
+    def _eventcb_room_arrived(self) -> None:
+        """Learn where the hole leads, and go on with a walk that waited for it."""
+        record = self._record()
+        uid = record.get("uid")
+        previous = record.get("previous")
+        if uid is None or previous != HOLE_ROOM:
+            return
+        uid = str(uid)
+        if should_record(
+            str(previous), uid, self._area_of(uid), self._hole_known(), self._landings()
+        ):
+            self._map("exit.add")(HOLE_ROOM, HOLE_COMMAND, uid, 1, None)
+        pending, self._pending = self._pending, None
+        if pending is not None:
+            target, portals = pending
+            if not self._map("walk.start")(target, portals=portals, recalls=True):
+                self._client(f"runto: could not start the walk to {target}")
+
+    @RegisterToEvent(event_name=EVENT_WALK_DONE)
+    def _eventcb_walk_done(self) -> None:
+        """The walk to the hole is over: go in."""
+        if self._pending is not None and str(self._record().get("target")) == HOLE_ROOM:
+            self._send_to_mud(HOLE_COMMAND)
+
+    @RegisterToEvent(event_name=EVENT_WALK_FAILED)
+    def _eventcb_walk_failed(self) -> None:
+        """A walk failed: forget the pending trip."""
+        self._pending = None
+
+    @RegisterToEvent(event_name=EVENT_DISCONNECT)
+    def _eventcb_disconnect(self) -> None:
+        """The mud disconnected: forget the pending trip."""
+        self._pending = None
