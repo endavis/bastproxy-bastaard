@@ -641,7 +641,7 @@ uv sync --all-extras --dev
 On a fresh clone `doit` is not installed yet, so the first sync is the equivalent command. The task
 does not install the pre-commit hooks; run `doit pre_commit_install` for those.
 
-> **Note:** `src/__PACKAGE_NAME__/_version.py` is a build-time artifact written
+> **Note:** `src/bastaard/_version.py` is a build-time artifact written
 > by `hatch-vcs`. It is gitignored and untracked — `hatch-vcs` regenerates
 > it on every build, but git treats it as untracked rather than a modified
 > tracked file, so it does not appear in `git status`.
@@ -953,7 +953,7 @@ doit repo_actions_policy
 
 **What it does:**
 - Reads the `on:` block of `.github/workflows/dependabot-automerge.yml` and `.github/workflows/dependabot-blocked-label.yml` and builds the policy body, with `allowed_events` as the union of their events.
-- Lists the repository's policies (`gh api repos/{owner}/{repo}/actions/policies`) and looks for the one named in the body.
+- Lists the repository's policies (`gh api repos/endavis/bastproxy-bastaard/actions/policies`) and looks for the one named in the body.
 - Creates it when missing, updates it when `enforcement`, the workflow paths or the allowed events differ, and makes no write call when it matches. Running twice is a no-op.
 - The update call (`PUT .../actions/policies/<id>`) is unverified; only the GET, POST and DELETE calls were checked against GitHub.
 

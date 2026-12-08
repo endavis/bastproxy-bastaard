@@ -113,11 +113,21 @@ Some of these are blocked in code as well as forbidden here — committing to `m
 | **Slash Commands & Workflows** | `docs/development/ai/slash-commands.md` | Reference for "implement issue N", self-action review/adversarial-review, and cross-agent workflows. |
 | **AI Agent Walkthrough** | `docs/development/ai/first-5-minutes.md` | Narrative onboarding for the AI agent workflow (plan → implement → review → PR → merge). |
 
+## bastproxy-bastaard Project Context
+
+bastproxy-bastaard is a package of Bast's Aardwolf plugins for [bastproxy](https://github.com/endavis/bastproxy), a MUD proxy. The sections above are shared template instructions; this one is specific to this project.
+
+- **Plugin package.** `src/bastaard/` registers itself in the `bastproxy.plugins` entry-point group (`bastaard = "bastaard"`), so bastproxy loads each plugin directory as `plugins.bastaard.<name>`. A plugin is a directory with a metadata `__init__.py` (`PLUGIN_NAME`, `PLUGIN_PURPOSE`, `PLUGIN_AUTHOR`, `PLUGIN_VERSION`) and a `plugin/` package that exports `Plugin`. `src/bastaard/hello/` is a placeholder that proves the package loads; ports of `runto` and `cpmobs` follow in later issues.
+- **Core dependency.** `bastproxy @ git+https://github.com/endavis/bastproxy@main`, with hatch's `allow-direct-references`; `uv.lock` pins the commit.
+- **`BASTPROXY_HOME` must exist.** Importing `bastproxy` raises unless `BASTPROXY_HOME` points at an existing directory. `.envrc` defaults it to `~/bastproxy`; the test suite's session fixture supplies a temporary one. Import `bastproxy` inside test bodies, after `monkeypatch.setenv`, never at module level. The package `__init__.py` and each plugin's `__init__.py` must not import `bastproxy`.
+- **Private repository, no CI.** GitHub Actions is disabled for this repository, so `doit code_check` run locally is the only CI. The workflow files stay in place for template sync.
+- **Tests.** Tests mirror the package in `tests/`; they run plugins against the real core framework.
+
 ## Template Layers and Guarded Docs
 
 Configuration turns this template into a project. Know which layer a file belongs to before editing it:
 
-- **The package**: `src/package_name/`, renamed to the project's package on configuration.
+- **The package**: `src/bastaard/`, renamed to the project's package on configuration.
 - **Dev tooling that ships**: `tools/doit/`, `tools/hooks/` and their tests. The tests ship too; shedding them broke a spawned project's coverage gate (#731).
 - **Template-owned, shed on configuration**: `tools/pyproject_template/`, `bootstrap.py`, `README.template.md` (renamed onto `README.md`), and only the tests in `TEMPLATE_OWNED_TEST_FILES`. `tests/template/` is not shed wholesale.
 
@@ -161,7 +171,7 @@ When a security review (a plugin, a review skill, another agent) reports finding
 belong to the current change. Never put an unfixed finding in a public issue, PR, comment or commit
 message ([SECURITY.md](.github/SECURITY.md)). Reproduce it first, keeping the command and its
 output, then file it as a private draft security advisory, one per finding:
-`gh api -X POST repos/{owner}/{repo}/security-advisories --input <file>`, with `summary`,
+`gh api -X POST repos/endavis/bastproxy-bastaard/security-advisories --input <file>`, with `summary`,
 `description`, `severity` and `vulnerabilities` (package ecosystem `other`). If the call is refused,
 stop and ask the user; never fall back to a public issue. Do not keep extending the current PR;
 triage is the repo admin's call.
@@ -250,7 +260,7 @@ git branch -a
 gh issue view 42
 gh pr view 123
 gh pr checks
-gh api repos/{owner}/{repo}/pulls/123/comments
+gh api repos/endavis/bastproxy-bastaard/pulls/123/comments
 gh issue list --label "bug"
 gh pr list --state open
 ```

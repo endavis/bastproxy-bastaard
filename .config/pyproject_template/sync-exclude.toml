@@ -1,0 +1,43 @@
+# Template paths bastproxy-bastaard deliberately does not have.
+#
+# Hand-managed: no tool rewrites this file. Matching paths are left out of the
+# `manage.py check` drift report, and the doc-scanning tests
+# (test_documented_paths, test_markdown_links, test_instruction_pointers) accept
+# references to them from adopted template files. Patterns are fnmatch globs
+# against repository-relative POSIX paths.
+#
+# Review with `python tools/pyproject_template/manage.py --yes check --show-excluded`
+# on each sync: an excluded path never shows as drift again.
+#
+# Decisions: #2 (configuration and template scaffold removal).
+
+exclude = [
+    # The template's example package, named in the deprecate-api skill's worked example.
+    # This project's package is src/bastaard/.
+    "src/package_name/*",
+
+    # Template-owned tests that configuration sheds (ADR-9017), still named in the
+    # template's own ADRs.
+    "tests/template/test_utils.py",
+    "tests/template/test_utils_properties.py",
+    "tests/template/test_check_template_updates.py",
+
+    # The template's example code, removed by #2: the greet/CLI/logging scaffold,
+    # its tests, benchmarks, example scripts, FastAPI sample app and docs.
+    # src/package_name/* above already covers the drift check; the
+    # src/bastaard/* entries let the doc scans accept the template ADRs and
+    # consumer notes that name the configured paths.
+    "src/bastaard/core.py",
+    "src/bastaard/cli.py",
+    "src/bastaard/logging.py",
+    "tests/test_core.py",
+    "tests/test_cli.py",
+    "tests/test_example.py",
+    "tests/test_logging.py",
+    "tests/template/test_properties.py",
+    "tests/benchmarks/test_bench_core.py",
+    "tests/benchmarks/test_bench_logging.py",
+    "examples/*",
+    "docs/usage/cli.md",
+    "docs/examples/add-a-feature.md",
+]

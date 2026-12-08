@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -140,6 +141,34 @@ sys.exit(127)
 # Only `gh` is covered. `git` is invoked against tmp_path repositories where
 # running the real binary is the point of the test, not a leak.
 _UNMOCKED_COMMANDS = frozenset({"gh"})
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _bastproxy_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Guarantee ``BASTPROXY_HOME`` names an existing directory for the session.
+
+    Importing ``bastproxy`` raises unless the variable points at an existing
+    directory, and a failed first import breaks every later import in that
+    process (#279). A test that imports it without setting a home passed only
+    when the developer's shell happened to export one. Tests that set their own
+    home with ``monkeypatch`` still override this for their duration.
+
+    Session scope means a function-scoped ``monkeypatch`` is unusable here, so
+    ``os.environ`` is changed directly and restored at session end.
+    """
+    name = "BASTPROXY_HOME"
+    previous = os.environ.get(name)
+    if previous is not None and Path(previous).is_dir():
+        yield
+        return
+    os.environ[name] = str(tmp_path_factory.mktemp("bastproxy-home"))
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = previous
 
 
 @pytest.fixture(autouse=True)

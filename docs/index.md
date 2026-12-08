@@ -1,5 +1,5 @@
 ---
-title: __PROJECT_NAME__ Documentation
+title: bastproxy-bastaard Documentation
 description: Welcome and overview of the project
 audience:
   - users
@@ -9,13 +9,13 @@ tags:
   - getting-started
 ---
 
-# __PROJECT_NAME__ Documentation
+# bastproxy-bastaard Documentation
 
-Welcome to the documentation for __PROJECT_NAME__!
+Welcome to the documentation for bastproxy-bastaard!
 
 ## Overview
 
-__PROJECT_NAME__ is a modern Python project template with comprehensive tooling for development, testing, documentation, and deployment.
+bastproxy-bastaard adds Bast's Aardwolf plugins to [bastproxy](https://github.com/endavis/bastproxy), a MUD proxy. It is a private repository with GitHub Actions disabled, so `doit code_check` run locally is the only CI.
 
 ## Quick Links
 
@@ -44,11 +44,9 @@ __PROJECT_NAME__ is a modern Python project template with comprehensive tooling 
 ## Quick Start
 
 ```python
-from __PACKAGE_NAME__ import greet
+import bastaard
 
-# Simple greeting example
-message = greet("Python")
-print(message)  # Output: Hello, Python!
+print(bastaard.__title__)  # Bastaard Plugins
 ```
 
 ## Documentation Sections
@@ -56,15 +54,13 @@ print(message)  # Output: Hello, Python!
 ### For Users
 
 - **[Installation](getting-started/installation.md)** - How to install the package
-- **[Usage Guide](usage/basics.md)** - How to use the package
-- **[CLI Guide](usage/cli.md)** - Command-line interface reference and how to add subcommands
+- **[Usage Guide](usage/basics.md)** - Run bastproxy with the plugins and load them
 - **[API Reference](reference/api.md)** - Complete API documentation
 
 ### For Contributors
 
 - **[Contributing Guide](https://github.com/endavis/pyproject-template/blob/main/.github/CONTRIBUTING.md)** - Development workflow, coding standards, and best practices (**source of truth**)
 - **[Code of Conduct](https://github.com/endavis/pyproject-template/blob/main/.github/CODE_OF_CONDUCT.md)** - Community guidelines
-- **[Add a Feature Walkthrough](examples/add-a-feature.md)** - End-to-end example of adding a module, CLI subcommand, tests, and docs
 - **[AI First 5 Minutes](development/ai/first-5-minutes.md)** - Narrative walkthrough of the AI agent workflow (primary agent: Claude Code)
 - **[AI Agent Setup](development/AI_SETUP.md)** - Setup guide for AI coding assistants (Claude Code is the primary agent; Copilot, Codex and Antigravity have narrower roles)
 

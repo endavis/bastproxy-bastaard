@@ -3,13 +3,13 @@ requires = ["hatchling>=1.33.0", "hatch-vcs>=0.5.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "package_name"
-description = "A short description of your package"
+name = "bastproxy-bastaard"
+description = "Bast's Aardwolf plugin for bastproxy"
 readme = {file = "README.md", content-type = "text/markdown"}
 requires-python = ">=3.12"
 dynamic = ["version"]
 authors = [
-    {name = "Your Name", email = "your.email@example.com"},
+    {name = "Eric Davis", email = "endavis@endavis.net"},
 ]
 license = {file = "LICENSE"}
 keywords = ["keyword1", "keyword2"]
@@ -24,7 +24,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
-    "click>=8.5.1",
+    "bastproxy @ git+https://github.com/endavis/bastproxy@main",
     "rich>=15.0.0",
 ]
 
@@ -61,16 +61,21 @@ security = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/username/package_name"
-Repository = "https://github.com/username/package_name"
-Documentation = "https://github.com/username/package_name/tree/main/docs"
-Issues = "https://github.com/username/package_name/issues"
+Homepage = "https://github.com/endavis/bastproxy-bastaard"
+Repository = "https://github.com/endavis/bastproxy-bastaard"
+Documentation = "https://github.com/endavis/bastproxy-bastaard/tree/main/docs"
+Issues = "https://github.com/endavis/bastproxy-bastaard/issues"
 
-[project.scripts]
-package-name = "package_name.cli:main"
+[project.entry-points."bastproxy.plugins"]
+bastaard = "bastaard"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/package_name"]
+packages = ["src/bastaard"]
+
+# bastproxy is not on PyPI yet, so the dependency is a direct git reference;
+# replace it with a version floor once bastproxy is published.
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.version]
 source = "vcs"
@@ -78,7 +83,7 @@ tag-pattern = "^(?:v|d)(?P<version>.+)$"
 fallback-version = "0.0.0"
 
 [tool.hatch.build.hooks.vcs]
-version-file = "src/package_name/_version.py"
+version-file = "src/bastaard/_version.py"
 
 [tool.ruff]
 line-length = 100
@@ -180,7 +185,7 @@ branch = true
 # commands; gating only the package would measure the skeleton every downstream
 # project deletes. See docs/development/ci-cd-testing.md for the downstream/template
 # split.
-source = ["package_name", "tools"]
+source = ["bastaard", "tools"]
 # tools/pyproject_template/ is the template's own management suite. It is the
 # one part of tools/ that does not belong to the spawned project: ADR-9017 makes
 # its tests template-owned, and both spawn routes delete the suite itself. Left
@@ -192,7 +197,7 @@ omit = ["tools/pyproject_template/*"]
 skip_covered = false
 show_missing = true
 precision = 2
-# Measured over package_name + tools/doit + tools/hooks — code that ships to and
+# Measured over bastaard + tools/doit + tools/hooks — code that ships to and
 # runs in the spawned project. Scope is deliberately shape-independent: the same
 # code is measured by the same tests in the template and in a spawned project, so
 # both report 73.27% and one threshold is honest in both. Before #731 the two
@@ -294,11 +299,9 @@ source_paths = ["src/"]
 # directory that holds it. A file entry under a subdirectory crashes mutmut 3.8, which
 # does not create its parent directory (a top-level file works) (#1275).
 pytest_add_cli_args_test_selection = [
-    "tests/test_cli.py",
-    "tests/test_core.py",
-    "tests/test_example.py",
-    "tests/test_logging.py",
-    "tests/template/test_properties.py",
+    "tests/test_bastproxy_entry_point.py",
+    "tests/test_hello_plugin.py",
+    "tests/test_package_metadata.py",
 ]
 # mutmut passes -x to pytest itself. --assert=plain skips assertion rewriting,
 # which mutmut has no use for: it reads only whether the tests pass (#839).
