@@ -1,132 +1,320 @@
-# pyproject-template
+# bastproxy-bastaard
 
-[![CI](https://github.com/endavis/pyproject-template/actions/workflows/ci.yml/badge.svg)](https://github.com/endavis/pyproject-template/actions/workflows/ci.yml)
+[![CI](https://github.com/endavis/bastproxy-bastaard/actions/workflows/ci.yml/badge.svg)](https://github.com/endavis/bastproxy-bastaard/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/endavis/bastproxy-bastaard/branch/main/graph/badge.svg)](https://codecov.io/gh/endavis/bastproxy-bastaard)
+[![PyPI version](https://badge.fury.io/py/bastproxy-bastaard.svg)](https://badge.fury.io/py/bastproxy-bastaard)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A batteries-included GitHub template for modern Python projects — `uv`, `doit`, `ruff`, `mypy`,
-`pytest`, GitHub Actions, MkDocs, and a first-class AI-agent workflow.
+Bast's Aardwolf plugins for bastproxy
 
-Spawn a project and you get the tooling, the CI, the release automation, and the agent
-configuration already wired together and tested.
+This is a private repository and GitHub Actions is disabled for it, so `doit code_check` run
+locally is the only CI.
 
----
+## Features
 
-## Quick Setup (Automated)
+- A `bastaard` plugin package that bastproxy loads as `plugins.bastaard.*`, registered through
+  the `bastproxy.plugins` entry point
+- A placeholder plugin, `plugins.bastaard.hello`, that proves the package loads; the first real
+  plugins (`runto`, `cpmobs`) follow in later issues
+- Modern tooling: `uv` for deps, `ruff` for format/lint, `mypy` in strict mode
+- Release automation: hatch-vcs + commitizen-driven tagging and changelog
 
-🚀 **The fastest way to create a new project from this template:**
-
-```bash
-curl -sSL https://raw.githubusercontent.com/endavis/pyproject-template/main/bootstrap.py | python3
-```
-
-The script will:
-
-- ✅ Create a new repository from this template on GitHub
-- ✅ Configure repository settings (merge options, features)
-- ✅ Set up branch protection rules
-- ✅ Replicate labels
-- ✅ Run placeholder replacement automatically
-- ✅ Provide a checklist of manual steps (secrets, etc.)
-
-**Requirements:** [GitHub CLI](https://cli.github.com/) authenticated (`gh auth login`), Git, and
-Python 3.12+.
-
-**You add manually afterwards:** PyPI tokens, `CODECOV_ENABLED=true` for Codecov (optional), and collaborator access.
-
-📖 [New Project Setup](docs/template/new-project.md) has the detailed walkthrough.
-
-## Using This Template (Manual)
-
-If you would rather clone than use the bootstrap script:
+## Installation
 
 ```bash
-git clone https://github.com/endavis/pyproject-template.git my-project
-cd my-project
-python3 tools/pyproject_template/configure.py
+pip install bastproxy-bastaard
 ```
 
-`configure.py` prompts for the project name, package name, PyPI name, author and GitHub user, then
-renames the package directory, replaces every placeholder, installs `README.template.md` as the
-project's `README.md`. Run `uv run doit template_clean --all` afterwards to remove the template suite.
+## Quick Start
 
-## What you get
+```python
+import bastaard
 
-| | |
-| :--- | :--- |
-| **Dependencies** | `uv` — lockfile-based, fast, reproducible |
-| **Tasks** | `doit` — 50 tasks covering test, lint, type-check, docs, release, issues and PRs |
-| **Quality** | `ruff` (format + lint), `mypy` (strict), `bandit`, `pip-audit`, `vulture`, `codespell` |
-| **Testing** | `pytest` with `xdist`, coverage gating, benchmarks, Hypothesis property tests |
-| **CI/CD** | GitHub Actions across Linux/macOS/Windows and Python 3.12–3.14, with a merge gate |
-| **Releases** | `hatch-vcs` versioning plus commitizen-driven tagging and changelog |
-| **Docs** | MkDocs Material, built with `--strict` so broken links fail CI |
-| **Decisions** | 17 ADRs recording why the tooling is the way it is |
+print(bastaard.__title__)  # Bastaard Plugins
+```
 
-## AI agent workflow
+Run bastproxy with this package installed; it finds the plugins through its entry point:
 
-Four CLIs are supported as first-class agents — **Claude Code**, **GitHub Copilot CLI**,
-**Codex CLI**, and **Antigravity CLI** (`agy`) — each able to act on itself or delegate to any of
-the others.
+```bash
+uv run bastproxy
+```
 
-- **Enforced workflow.** Issue → branch → `doit code_check` → PR → merge gate. Agents cannot commit to
-  `main`, skip hooks, or apply the `ready-to-merge` label.
-- **A shared safety hook** blocks dangerous commands for every agent, and fails *closed* — a hook
-  that cannot evaluate a command denies it rather than allowing it.
-- **"Implement issue N" takes an issue to an open PR.** One shared skill plans when needed, codes,
-  tests, commits, pushes, opens the PR, and fixes CI for up to 3 rounds.
-- **Cross-agent delegation.** `/claude:review`, `$codex-adversarial-review`, `/copilot-review`, and
-  the `/multi-*` orchestrators that fan a task out to several agents and synthesize the results.
-
-📖 [AI Agent Setup](docs/development/AI_SETUP.md) ·
-[First 5 Minutes](docs/development/ai/first-5-minutes.md) ·
-[Cross-Agent Delegation](docs/development/ai/cross-agent-delegation.md) ·
-[Command Blocking](docs/development/ai/command-blocking.md)
+bastproxy will not start unless `BASTPROXY_HOME` points at an existing, writable directory.
 
 ## Documentation
 
-| Guide | |
-| :--- | :--- |
-| [Template Overview](docs/template/index.md) | What the template ships and how it fits together |
-| [New Project Setup](docs/template/new-project.md) | Creating a project, start to finish |
-| [Template Manager](docs/template/manage.md) | The `manage.py` entry point |
-| [Keeping Up to Date](docs/template/updates.md) | Pulling template changes into an existing project |
-| [Migration Guide](docs/template/migration.md) | Adopting the template in an existing project |
-| [Tools Reference](docs/template/tools-reference.md) | Every script under `tools/` |
-| [Contributing](.github/CONTRIBUTING.md) | Workflow, commit format, code style |
-| [All Documents](docs/TABLE_OF_CONTENTS.md) | Full index |
+📚 **Full documentation is available in the [docs/](docs/) directory**
 
-## Developing the template itself
+Build and view locally:
+```bash
+doit docs_serve  # Opens at http://127.0.0.1:8000
+```
 
-This is the workflow for working on *this* repository, not on a project spawned from it.
+Key documentation files:
+- [Installation Guide](docs/getting-started/installation.md) - Setup instructions
+- [Usage Guide](docs/usage/basics.md) - Development workflows and commands
+- [API Reference](docs/reference/api.md) - Complete API documentation
+- [Extensions Guide](docs/development/extensions.md) - Optional tools and extensions
+
+## Development Setup
+
+### Prerequisites
+
+- Python 3.12+
+- [uv](https://github.com/astral-sh/uv) - Fast Python package installer
+- [direnv](https://direnv.net/) - Automatic environment variable loading (optional but recommended)
+
+### Quick Start
 
 ```bash
-git clone https://github.com/endavis/pyproject-template.git
-cd pyproject-template
+# Install uv
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Clone repository
+git clone https://github.com/endavis/bastproxy-bastaard.git
+cd bastproxy-bastaard
+
+# Create virtual environment and install dependencies
 uv sync --all-extras --dev
-uv run pre-commit install
-doit code_check          # test, lint, type-check, security, spelling
+
+# Install pre-commit hooks
+doit pre_commit_install
+
+# Optional: Install direnv for automatic environment management
+# macOS:
+brew install direnv
+
+# Linux (using doit helper):
+doit install_direnv
+
+# Hook direnv into your shell (one-time setup)
+# Bash:
+echo 'eval "$(direnv hook bash)"' >> ~/.bashrc
+source ~/.bashrc
+
+# Zsh:
+echo 'eval "$(direnv hook zsh)"' >> ~/.zshrc
+source ~/.zshrc
+
+# Allow direnv to load .envrc
+direnv allow
+
+# Optional: Create .envrc.local for personal overrides
+cp .envrc.local.example .envrc.local
 ```
 
 The development tools, `doit` included, live in the `dev` and `security` extras, and a plain
 `uv sync` uninstalls them. Sync again later with `doit install_dev`, which runs the same command.
 
-`doit list` shows every task. `doit code_check` is the gate CI enforces — run it before staging.
+## Versioning & Releases
 
-Contributions follow the same workflow the template ships: an issue, a branch, `doit code_check`, a PR
-via `doit pr_create`, and a human-applied `ready-to-merge` label. See
-[CONTRIBUTING](.github/CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+This project uses automated versioning and releases powered by `commitizen` and `hatch-vcs`.
 
-> **Note on `README.template.md`:** that file is the README your *spawned project* gets, complete
-> with placeholders. `configure.py` moves it into place. This page describes the template itself,
-> so the two never have to compromise on each other.
+- **Single Source of Truth:** The Git tag is the definitive version. `pyproject.toml` and `_version.py` are generated at build time from tags (no manual edits).
+- **Versioning Scheme:**
+    - **Production:** Standard SemVer (e.g., `v1.0.0`).
+    - **Pre-release:** PEP 440, as commitizen writes it (e.g., `v1.0.1a0`, `v1.0.1b0`, `v1.0.1rc0`).
+
+### Creating a Release
+
+A release goes through a pull request. Run both steps from `main`.
+
+**1. Open the release PR:**
+```bash
+doit release_create                     # Production release (PyPI)
+doit release_create --prerelease=alpha  # Pre-release (TestPyPI): alpha, beta or rc
+```
+This automated task will:
+1.  Calculate the next version based on conventional commits.
+2.  Create a `release/v<version>` branch.
+3.  Update `CHANGELOG.md` on it, merging any pre-release entries (commitizen `--merge-prerelease`).
+4.  Push the branch and open a PR titled `release: v<version>`.
+
+**2. After the PR merges, tag the release:**
+```bash
+doit release_tag
+```
+This tags `main` with `v<version>` and pushes the tag:
+- A production tag (e.g., `v1.0.0`) triggers the `release` workflow, which publishes to TestPyPI and then PyPI.
+- A pre-release tag (e.g., `v1.0.1a0`) triggers the `testpypi` workflow.
+
+### Environment Variables
+
+This project uses direnv for automatic environment management. After setup:
+- `.envrc` (committed) contains project defaults and is loaded automatically
+- `.envrc.local` (git-ignored) is for personal overrides and credentials
+- Environment variables are set automatically when you enter the project directory
+- Virtual environment is activated automatically
+
+### Manual Setup (without direnv)
+
+If you prefer not to use direnv:
+
+```bash
+# Create virtual environment and activate it
+uv venv
+source .venv/bin/activate
+
+# Set environment variables manually
+# uv keeps its default cache, shared by every checkout and project
+
+# Install dependencies
+uv sync --all-extras --dev
+```
+
+## Available Tasks
+
+View all available tasks:
+
+```bash
+doit list
+```
+
+### Quick Commands
+
+```bash
+# Testing
+doit code_test          # Run tests (parallel execution with pytest-xdist)
+doit code_coverage      # Run tests with coverage report
+
+# Code Quality
+doit code_format        # Format code with ruff
+doit code_lint          # Run linting
+doit code_type_check    # Run type checking with mypy
+doit code_check         # Run ALL checks (format, lint, type check, security, audit, spell, test)
+
+# Security
+doit code_security      # Run security scan with bandit
+doit deps_audit         # Run dependency vulnerability audit
+doit code_spell_check   # Check for typos with codespell
+doit deps_licenses      # Check licenses of dependencies
+
+# Code Formatting
+doit pyproject_format # Format pyproject.toml with pyproject-fmt
+
+# Version Management (Commitizen)
+doit code_commit        # Interactive commit with conventional format
+doit release_create       # Open a release PR (--prerelease=alpha|beta|rc for TestPyPI)
+doit release_tag   # Tag main after the release PR merges
+
+# Documentation
+doit docs_serve    # Serve docs locally with live reload
+doit docs_build    # Build documentation site
+doit docs_deploy   # Deploy docs to GitHub Pages
+
+# Maintenance
+doit code_cleanup       # Clean build artifacts and caches
+doit deps_update   # Update dependencies and run tests
+```
+
+See the [Usage Guide](docs/usage/basics.md) for comprehensive documentation of all development workflows.
+
+## Running Tests
+
+```bash
+# Run all tests (parallel execution - fast!)
+doit code_test
+
+# Run with coverage
+doit code_coverage
+
+# View coverage report
+open tmp/htmlcov/index.html
+
+# Advanced: Run specific test directly
+uv run pytest tests/test_example.py::test_version -v
+```
+
+## Code Quality
+
+This project includes comprehensive tooling:
+
+### Core Tools
+- **uv** - Fast Python package installer and dependency manager
+- **ruff** - Extremely fast Python linter and formatter
+- **mypy** - Static type checker with strict mode
+- **pytest** - Testing framework with parallel execution (pytest-xdist)
+
+### Quality & Security
+- **bandit** - Security vulnerability scanner
+- **codespell** - Spell checker for code and documentation
+- **pip-audit** - Dependency vulnerability auditor
+- **pip-licenses** - License compliance checker
+- **pre-commit** - Git hooks for automated quality checks
+- **pyproject-fmt** - Keep pyproject.toml formatted and organized
+- **commitizen** - Enforce conventional commit message standards
+
+### Documentation
+- **MkDocs** - Documentation site generator
+- **mkdocs-material** - Material Design theme for MkDocs
+
+Run all quality checks:
+
+```bash
+doit code_check
+```
+
+### Pre-commit Hooks
+
+Install hooks to run checks automatically before each commit:
+
+```bash
+doit pre_commit_install
+```
+
+Hooks include:
+- Code formatting (ruff)
+- Type checking (mypy)
+- Security scanning (bandit)
+- Spell checking (codespell)
+- YAML/TOML validation
+- Trailing whitespace removal
+- Private key detection
+
+## AI Agent Support
+
+This project supports **Claude Code**, **GitHub Copilot CLI**, **Codex CLI**, and **Antigravity CLI** (`agy`). All four agents ship a complete cross-agent review command surface for self-action and cross-agent delegation, with slash names that differ by host: Claude uses colon separators (`/claude:review`, `/claude:adversarial-review`); Copilot and Codex use hyphen separators (`/copilot-review`, `$codex-adversarial-review`) because their command surface is skills and skill names cannot contain colons; Antigravity activates skills by `description:` match with no prefix. The shared workflow is: say "implement issue N" → review the PR → `doit pr_merge --auto-close`.
+
+### Requirements
+
+> **Important:** [GitHub CLI (`gh`)](https://cli.github.com/) is **required** for AI-assisted workflows.
+>
+> Many `doit` tasks use `gh` for issue creation, PR management, and repository operations.
+> Install and authenticate before using AI agents:
+> ```bash
+> # Install (macOS)
+> brew install gh
+>
+> # Install (Linux) - see https://github.com/cli/cli/blob/trunk/docs/install_linux.md
+>
+> # Authenticate
+> gh auth login
+> ```
+
+### Features
+
+- **AGENTS.md** - Instructions and protocols for AI agents
+- **Dangerous command blocking** - Hooks prevent destructive operations (force push to main, branch deletion, etc.)
+- **Workflow automation** - `doit issue_create` and `doit pr_create` for GitHub operations
+
+See [AI Agent Setup](docs/development/AI_SETUP.md) and [AI Command Blocking](docs/development/ai/command-blocking.md) for details.
+
+## Contributing
+
+1. Fork the repository
+2. Create a feature branch (`git checkout -b feature/amazing-feature`)
+3. Make your changes
+4. Run tests and checks (`doit code_check`)
+5. Commit your changes (`git commit -m 'Add amazing feature'`)
+6. Push to the branch (`git push origin feature/amazing-feature`)
+7. Open a Pull Request
+
+See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 ## Acknowledgments
 
-Built on [uv](https://github.com/astral-sh/uv), [doit](https://pydoit.org/),
-[ruff](https://github.com/astral-sh/ruff), [mypy](https://mypy-lang.org/),
-[pytest](https://pytest.org/), and [MkDocs Material](https://squidfunk.github.io/mkdocs-material/).
+- Add acknowledgments here

@@ -1,10 +1,10 @@
-site_name: Package Name
-site_description: A short description of your package
-site_author: Your Name
-site_url: https://username.github.io/package_name
+site_name: bastproxy-bastaard
+site_description: Bast's Aardwolf plugin for bastproxy
+site_author: Eric Davis
+site_url: https://endavis.github.io/bastproxy-bastaard
 
-repo_name: username/package_name
-repo_url: https://github.com/username/package_name
+repo_name: endavis/bastproxy-bastaard
+repo_url: https://github.com/endavis/bastproxy-bastaard
 edit_uri: edit/main/docs/
 
 # Theme configuration
@@ -104,7 +104,6 @@ nav:
       - Installation: getting-started/installation.md
   - Usage:
       - Basics: usage/basics.md
-      - CLI Guide: usage/cli.md
   - Development:
       - Coding Standards: development/coding-standards.md
       - CI/CD & Testing: development/ci-cd-testing.md
@@ -181,13 +180,12 @@ nav:
       - API Reference: reference/api.md
   - Examples:
       - Overview: examples/README.md
-      - Add a Feature: examples/add-a-feature.md
       - API Development: examples/api.md
   - All Documents: TABLE_OF_CONTENTS.md
 
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/username
+      link: https://github.com/endavis
     - icon: fontawesome/brands/python
-      link: https://pypi.org/project/package-name
+      link: https://pypi.org/project/bastproxy-bastaard

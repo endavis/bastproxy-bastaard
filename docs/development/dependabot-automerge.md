@@ -89,14 +89,14 @@ cloning). An existing repository runs `uv run doit repo_actions_policy` once, af
 template sync brings `tools/doit/` and the workflows; `--dry-run` previews. The task
 reads the `on:` block of both workflow files, creates the policy or updates it when it
 differs, and does nothing when it matches. Its update call, `PUT
-repos/{owner}/{repo}/actions/policies/<id>`, is unverified: only the GET, POST and
+repos/endavis/bastproxy-bastaard/actions/policies/<id>`, is unverified: only the GET, POST and
 DELETE calls and the policy body below were checked against GitHub.
 
 To create it by hand instead, as a repo admin, scope it to the two workflow files, so it
 changes nothing for the others:
 
 ```bash
-gh api --method POST 'repos/{owner}/{repo}/actions/policies' --input - <<'JSON'
+gh api --method POST 'repos/endavis/bastproxy-bastaard/actions/policies' --input - <<'JSON'
 {
   "name": "Dependabot workflows may use pull_request_target",
   "enforcement": "active",
@@ -125,9 +125,9 @@ can administer the repository's Actions settings: a personal access token
 without that right gets HTTP 403, *"Resource not accessible by personal access
 token"*, while the `gh auth login` web-flow token of a repo admin works.
 
-- **Check it:** `gh api 'repos/{owner}/{repo}/actions/policies'` lists the
+- **Check it:** `gh api 'repos/endavis/bastproxy-bastaard/actions/policies'` lists the
   policy.
-- **Undo it:** `gh api --method DELETE 'repos/{owner}/{repo}/actions/policies/<id>'`.
+- **Undo it:** `gh api --method DELETE 'repos/endavis/bastproxy-bastaard/actions/policies/<id>'`.
 - **Keep the events in step.** The policy lists the events the two files may
   start on. After changing either file's `on:` block, re-run
   `doit repo_actions_policy`, which derives `allowed_events` from them. By hand, add
@@ -377,7 +377,7 @@ This is observed behaviour, not configured: no workflow in this repository
 rebases dependabot PRs, and `.github/dependabot.yml` sets no
 `rebase-strategy`, so Dependabot's default (`auto`) applies. On 2026-11-02,
 PR #1160 got no rebase comment, yet the timeline
-(`gh api repos/{owner}/{repo}/issues/1160/timeline`) shows
+(`gh api repos/endavis/bastproxy-bastaard/issues/1160/timeline`) shows
 `dependabot[bot]` force-pushing it a few minutes after each other
 dependabot PR merged:
 
@@ -435,8 +435,8 @@ processed against the pre-rebase branch and the two can race.
 Poll until the PR's first commit has current `main` as its parent:
 
 ```bash
-main_sha=$(gh api repos/{owner}/{repo}/git/ref/heads/main --jq '.object.sha[0:7]')
-gh api repos/{owner}/{repo}/pulls/<number>/commits --jq '.[0].parents[0].sha[0:7]'
+main_sha=$(gh api repos/endavis/bastproxy-bastaard/git/ref/heads/main --jq '.object.sha[0:7]')
+gh api repos/endavis/bastproxy-bastaard/pulls/<number>/commits --jq '.[0].parents[0].sha[0:7]'
 ```
 
 When those match, wait for CI (`gh pr checks <number> --watch`) and merge

@@ -1,6 +1,6 @@
 ---
 title: API Reference
-description: Complete API documentation for __PROJECT_NAME__
+description: Complete API documentation for bastproxy-bastaard
 audience:
   - users
   - contributors
@@ -11,30 +11,21 @@ tags:
 
 # API Reference
 
-Complete API documentation for __PROJECT_NAME__, auto-generated from source code docstrings.
+Complete API documentation for bastproxy-bastaard, auto-generated from source code docstrings.
 
 ## Package Overview
 
-::: package_name
+::: bastaard
     options:
       show_root_heading: false
       show_source: false
       members: false
 
-## Core Module
+## Hello Plugin
 
-The core module provides the main functionality of the package.
+A placeholder plugin, `plugins.bastaard.hello`, that proves the package loads in bastproxy.
 
-::: package_name.core
-    options:
-      show_root_heading: true
-      show_root_full_path: true
-
-## Logging Module
-
-Centralized logging configuration with console and structured file output.
-
-::: package_name.logging
+::: bastaard.hello
     options:
       show_root_heading: true
       show_root_full_path: true
@@ -47,9 +38,9 @@ The package provides a starting point. To add your own functionality:
 
 ### Adding a New Module
 
-1. Create a new file in `src/package_name/`:
+1. Create a new file in `src/bastaard/`:
    ```python
-   # src/package_name/new_module.py
+   # src/bastaard/new_module.py
    """New module description."""
 
    def new_function(param: str) -> str:
@@ -72,14 +63,14 @@ The package provides a starting point. To add your own functionality:
    ```python
    from .new_module import new_function
 
-   __all__ = ["__version__", "greet", "new_function"]
+   __all__ = ["__title__", "__url__", "__version__", "new_function"]
    ```
 
 3. Add documentation to this file:
    ```markdown
    ## New Module
 
-   ::: package_name.new_module
+   ::: bastaard.new_module
    ```
 
 4. Add tests in `tests/`.
@@ -119,10 +110,10 @@ def example_function(param1: str, param2: int = 10) -> dict[str, Any]:
 All public APIs include type hints for better IDE support and type checking:
 
 ```python
-from package_name import greet
+import bastaard
 
 # Type checkers will infer the correct types
-message: str = greet("Python")
+title: str = bastaard.__title__
 ```
 
 Run mypy to verify type hints:
@@ -186,7 +177,7 @@ To document a new module, add it to `docs/reference/api.md`:
 
 Description of what this module does.
 
-::: package_name.my_module
+::: bastaard.my_module
     options:
       show_root_heading: true
       show_root_full_path: true
@@ -197,7 +188,7 @@ Description of what this module does.
 Override options for specific modules:
 
 ```markdown
-::: package_name.internal
+::: bastaard.internal
     options:
       show_source: false        # Hide source for internal module
       members: ["public_func"]  # Only document specific members
