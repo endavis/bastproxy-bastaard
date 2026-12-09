@@ -45,6 +45,7 @@ from ..libs import (
 
 MAPPER = "plugins.client.mapper"
 API_EQ_CARRIED = "plugins.aardwolf.eq:portal.list.carried"
+API_SPEEDWALK_GOTO = "plugins.aardwolf.mapper:speedwalk.goto"
 GMCP_LEVEL = "char.status.level"
 GMCP_TIER = "char.base.tier"
 EVENT_ROOM_ARRIVED = "ev_plugins.client.mapper_room_arrived"
@@ -257,6 +258,20 @@ class RuntoPlugin(BasePlugin):
         self._pending = None
         return CommandResult(False, ["runto: the current room is not known"])
 
+    def _speedwalk_fallback(self, current: str | None, target: str) -> bool:
+        """Walk the area's speedwalk route when the map has no path to target.
+
+        Returns True when the aardwolf mapper's speedwalk.goto took the trip. It returns False,
+        leaving the normal start to run, when there is no current room, the API is missing, the
+        map has a path, or the API declines.
+        """
+        if current is None or not self.api("libs.api:api.exists")(API_SPEEDWALK_GOTO):
+            return False
+        path = self._map("path.get")(start=current, target=target, portals=True, recalls=True)
+        if path is not None:
+            return False
+        return bool(self.api(API_SPEEDWALK_GOTO)(target))
+
     # going
 
     def _start(self, target: str, whole: bool) -> bool:
@@ -306,6 +321,11 @@ class RuntoPlugin(BasePlugin):
         ):
             return self._enter_hole(_Trip(target, whole), current)
         self._pending = None
+        if self._speedwalk_fallback(current, target):
+            return CommandResult(
+                True,
+                [f"runto: no mapped path to room {target}; walking the area's speedwalk route"],
+            )
         if self._start(target, whole):
             verb = "going" if whole else "walking"
             return CommandResult(True, [f"runto: {verb} to room {target}"])

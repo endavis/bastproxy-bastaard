@@ -113,7 +113,7 @@ The `cpm`, `gqm` and `qum` aliases are not created for you. Add them with the al
   `plugins.aardwolf.quest:target.get`, and rooms and areas from the core mapper. The plugin
   imports no other plugin and opens no database.
 - **Moves through runto.** It never calls the mapper's `goto.start` or `walk.start`, so runto's
-  per-area rules apply. runto gained the `plugins.bastaard.runto:go` API for this.
+  per-area rules apply. runto gained the `plugins.bastaard.runto:go` API for this, so a room the map has no path to gets runto's speedwalk fallback too.
 - **Pure logic.** The name matching, room choice and kill grouping live in
   `bastaard.moblookup.libs` and import nothing from bastproxy. No decision record is needed: it is
   a plugin port following the existing pattern.
