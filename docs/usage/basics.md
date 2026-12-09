@@ -41,8 +41,9 @@ bastproxy finds this package's plugins through its `bastproxy.plugins` entry poi
 #bp.core.pluginm.load plugins.bastaard.runto
 ```
 
-`#bp.core.pluginm.list` lists every discovered plugin. The only plugin so far is `runto`; it needs
-`bastproxy-aardwolf` installed, because it reads the Aardwolf mapper. See [Runto](../plugins/runto.md).
+`#bp.core.pluginm.list` lists every discovered plugin. The plugins so far are `runto` and
+`moblookup`; both need `bastproxy-aardwolf` installed, because they read the Aardwolf mapper and
+its plugins. See [Runto](../plugins/runto.md) and [Moblookup](../plugins/moblookup.md).
 
 ### API Documentation
 

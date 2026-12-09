@@ -19,6 +19,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Installation Guide](getting-started/installation.md) - How to install and set up your project
 - [Keeping Up to Date](template/updates.md) - Stay in sync with improvements to the pyproject-template
 - [Migration Guide](template/migration.md) - Migrate existing Python projects to use this template
+- [Moblookup Plugin](plugins/moblookup.md) - Find the mobs you killed and go to campaign, global quest and quest mobs
 - [New Project Setup](template/new-project.md) - Create a new Python project from this template
 - [Production Deployment Guide](deployment/production.md) - Comprehensive guide for deploying Python applications to production
 - [Runto Plugin](plugins/runto.md) - Walk to an Aardwolf area or room by keyword, with editable rules for portals, notes and start rooms
@@ -177,6 +178,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Keeping Up to Date](template/updates.md) - Stay in sync with improvements to the pyproject-template
 - [LSP Tool and Diagnostic Noise](development/ai/lsp-tool.md) - What the LSP tool gives an AI agent, why pyright diagnostics arrive stale, and the two opt-outs agents can flip on themselves
 - [Migration Guide](template/migration.md) - Migrate existing Python projects to use this template
+- [Moblookup Plugin](plugins/moblookup.md) - Find the mobs you killed and go to campaign, global quest and quest mobs
 - [New Project Setup](template/new-project.md) - Create a new Python project from this template
 - [Optional Extensions](development/extensions.md) - Additional tools and extensions for testing, security, and more
 - [Per-Stack Rule Files](development/ai/rule-files.md) - How to author, load and mirror the short self-check rule files in .claude/rules/

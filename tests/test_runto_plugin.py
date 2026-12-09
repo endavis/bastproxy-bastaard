@@ -66,6 +66,9 @@ class FakeApi:
         self.path_calls: list[tuple[str, str, bool, bool]] = []
         self.costs: dict[tuple[str, str], float] = {}
         self.eq_present = True
+        self.speedwalk_present = False
+        self.speedwalk_result = True
+        self.speedwalks: list[str] = []
         self.carried: object = []
         self.carried_calls = 0
         self.gmcp: dict[str, Any] = {}
@@ -92,6 +95,7 @@ class FakeApi:
             f"{MAPPER}:goto.start": self._goto_start,
             f"{MAPPER}:path.get": self._path_get,
             EQ_CARRIED: self._carried_get,
+            "plugins.aardwolf.mapper:speedwalk.goto": self._speedwalk_goto,
         }
         return table[name]
 
@@ -102,7 +106,13 @@ class FakeApi:
     def _gmcp_get(self, path: str, default: object = None) -> object:
         return self.gmcp.get(path, default)
 
+    def _speedwalk_goto(self, target: str) -> bool:
+        self.speedwalks.append(target)
+        return self.speedwalk_result
+
     def _api_exists(self, name: str) -> bool:
+        if name == "plugins.aardwolf.mapper:speedwalk.goto":
+            return self.speedwalk_present
         return self.eq_present if name.startswith("plugins.aardwolf.eq") else True
 
     def _setting_add(
@@ -894,3 +904,152 @@ def test_runto_vidblain_is_never_sent(env: Env) -> None:
         arrive(env, "30", HOLE)
     assert env.mud
     assert "runto vidblain" not in env.mud
+
+
+# the go API
+
+
+def test_go_api_area_goes_with_the_whole_path(env: Env) -> None:
+    """go(<area>) sends the whole path and returns success with the lines."""
+    success, lines = env.plugin._api_go("aylor")
+    assert success
+    assert "going to room 9" in lines[0]
+    assert env.fake.gotos == [("9", True, True)]
+    assert env.fake.walks == []
+
+
+def test_go_api_room(env: Env) -> None:
+    """go(<room>) goes to the room through the rule of its area."""
+    success, _lines = env.plugin._api_go("150")
+    assert success
+    assert env.fake.gotos == [("112", True, True)]
+
+
+def test_go_api_whole_false_walks(env: Env) -> None:
+    """whole=False walks step by step."""
+    success, lines = env.plugin._api_go("aylor", whole=False)
+    assert success
+    assert "walking to room 9" in lines[0]
+    assert env.fake.walks == [("9", True, True)]
+    assert env.fake.gotos == []
+
+
+def test_go_api_noportal(env: Env) -> None:
+    """noportal drops the portal landing room, as -n does."""
+    env.fake.exits = {"*": [{"touid": "10"}]}
+    env.plugin._api_go("aylor", noportal=True)
+    assert env.fake.gotos == [("9", True, True)]
+
+
+def test_go_api_unknown_text_goes_to_the_mud(env: Env) -> None:
+    """Unknown text is sent as `runto <text>` and reported as success."""
+    success, lines = env.plugin._api_go("xyz")
+    assert success
+    assert env.mud == ["runto xyz"]
+    assert "sent 'runto xyz'" in lines[0]
+    assert env.fake.gotos == []
+
+
+def test_go_api_unknown_current_room(env: Env) -> None:
+    """goto.start failing gives False and the failure line."""
+    env.fake.goto_result = False
+    success, lines = env.plugin._api_go("aylor")
+    assert not success
+    assert lines == ["runto: the current room is not known"]
+
+
+def test_go_api_returns_a_list_for_a_str_message(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A command result with one str line becomes a one-item list."""
+    from bastproxy.plugins.core.commands import CommandResult
+
+    monkeypatch.setattr(env.plugin, "_go", lambda *_a: CommandResult(True, "one line"))
+    assert env.plugin._api_go("x") == (True, ["one line"])
+
+
+# speedwalk fallback when the map has no path
+
+
+NO_PATH_TEXT = "no mapped path to room 9; walking the area's speedwalk route"
+
+
+def test_speedwalk_fallback_for_goto(env: Env) -> None:
+    """With no path and the API present, goto walks the speedwalk route."""
+    env.fake.speedwalk_present = True
+    result = env.goto("aylor")
+    assert result.success
+    assert NO_PATH_TEXT in result.message[0]
+    assert env.fake.speedwalks == ["9"]
+    assert env.fake.gotos == []
+    assert env.fake.walks == []
+
+
+def test_speedwalk_fallback_for_walk(env: Env) -> None:
+    """walk takes the same fallback."""
+    env.fake.speedwalk_present = True
+    result = env.walk("aylor")
+    assert result.success
+    assert NO_PATH_TEXT in result.message[0]
+    assert env.fake.speedwalks == ["9"]
+    assert env.fake.gotos == []
+    assert env.fake.walks == []
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_speedwalk_fallback_for_the_go_api(env: Env, whole: bool) -> None:
+    """The go API takes the fallback too."""
+    env.fake.speedwalk_present = True
+    success, lines = env.plugin._api_go("aylor", whole=whole)
+    assert success
+    assert NO_PATH_TEXT in lines[0]
+    assert env.fake.speedwalks == ["9"]
+    assert env.fake.gotos == []
+    assert env.fake.walks == []
+
+
+def test_speedwalk_not_used_when_a_path_exists(env: Env) -> None:
+    """A mapped path means the normal start."""
+    env.fake.speedwalk_present = True
+    env.fake.paths["9"] = {"steps": []}
+    assert env.goto("aylor").success
+    assert env.fake.speedwalks == []
+    assert env.fake.gotos == [("9", True, True)]
+
+
+def test_speedwalk_api_missing_is_the_old_behaviour(env: Env) -> None:
+    """Without the API the start runs and path.get is not called."""
+    assert env.goto("aylor").success
+    assert env.fake.speedwalks == []
+    assert env.fake.gotos == [("9", True, True)]
+    assert env.fake.path_calls == []
+
+
+def test_speedwalk_api_declining_is_the_old_behaviour(env: Env) -> None:
+    """When the API returns False the normal start runs."""
+    env.fake.speedwalk_present = True
+    env.fake.speedwalk_result = False
+    assert env.goto("aylor").success
+    assert env.fake.speedwalks == ["9"]
+    assert env.fake.gotos == [("9", True, True)]
+    env.fake.goto_result = False
+    result = env.goto("aylor")
+    assert not result.success
+    assert "current room is not known" in result.message[0]
+
+
+def test_speedwalk_not_used_without_a_current_room(env: Env) -> None:
+    """With no current room the fallback is skipped."""
+    env.fake.speedwalk_present = True
+    env.fake.current = None
+    env.fake.goto_result = False
+    result = env.goto("aylor")
+    assert not result.success
+    assert env.fake.speedwalks == []
+    assert env.fake.path_calls == []
+
+
+def test_speedwalk_leaves_the_hole_route_alone(env: Env) -> None:
+    """Into Vidblain with no path the trip still goes to the hole."""
+    env.fake.speedwalk_present = True
+    assert env.goto("sendhian").success
+    assert env.fake.gotos == [(HOLE, True, True)]
+    assert env.fake.speedwalks == []

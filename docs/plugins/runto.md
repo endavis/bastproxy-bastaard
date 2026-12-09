@@ -209,6 +209,15 @@ you have the heliodor shard and to 16805 otherwise:
 The Aardwolf mapper learns and tracks the portal items you carry, so there is nothing to record.
 The walk uses an item portal whenever you carry the item; one in the vault or keyring does not count.
 
+### when the map has no path
+
+When the map has no path from the current room to the target room, and the Aardwolf mapper offers
+`plugins.aardwolf.mapper:speedwalk.goto`, `goto`, `walk` and the `go` API ask it to walk the area's
+speedwalk route instead, and report
+`runto: no mapped path to room <room>; walking the area's speedwalk route`. This applies outside
+Vidblain's hole route, which keeps its own rules. When that API is missing, the map has a path, the
+current room is not known, or the API returns false, nothing changes: the normal start runs.
+
 ### get into Vidblain
 
 Vidblain is entered through a hole in room 11910. A `goto` or `walk` into `vidblain`, `sendhian`,
@@ -234,6 +243,12 @@ Vidblain, and one that starts inside it, are not changed.
 A waiting trip is forgotten on a disconnect, when a mapper walk fails, or when you start another
 trip. The plugin never writes the hole exit to the map: like the MUSHclient plugin it only enters
 the hole, and the route does not need the exit stored.
+
+## APIs
+
+| API | What it does |
+| :--- | :--- |
+| `plugins.bastaard.runto:go(target, whole=True, noportal=False)` | Do what `goto` (or `walk` with `whole=False`) does for an area keyword or name, or a room number: the same rules, Vidblain hole and `runto <area>` fallback, and the speedwalk fallback when the map has no path. It returns `(success, lines)`, the lines being what the command would show. Other plugins, such as moblookup, move through it. |
 
 ## Design notes
 
