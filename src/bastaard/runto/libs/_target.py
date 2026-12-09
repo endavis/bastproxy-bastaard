@@ -6,9 +6,9 @@ from typing import Any, Literal, Protocol
 
 from ._rules import Clause, apply_rule, area_entry
 
-# These mirror the Aardwolf mapper (aardwolf.mapper.libs) so runto never picks a portal
-# the mapper's requirement callback would then refuse.
-PORTAL_ITYPE = 20  # index of "portal" in aardwolf._libs.itemu OBJECTTYPES
+# The level, tier and serial checks mirror the Aardwolf mapper (aardwolf.mapper.libs) so runto
+# never picks a portal the mapper's requirement callback would then refuse; runto reads exits
+# itself, so it must check them too.
 ANYWHERE = ("*", "**")  # exits that leave from anywhere: portals and recalls
 DEFAULT_LEVEL = 201  # assumed when GMCP gives no level
 DEFAULT_TIER = 0  # assumed when GMCP gives no tier
@@ -53,11 +53,11 @@ class MapView(Protocol):
         ...
 
     def owns_item(self, name: str) -> bool:
-        """Return True when the character has a portal item with this name."""
+        """Return True when the character carries a portal item with this name."""
         ...
 
     def owns_serial(self, serial: object) -> bool:
-        """Return True when the character has the item with this serial."""
+        """Return True when the character carries the portal item with this serial."""
         ...
 
 

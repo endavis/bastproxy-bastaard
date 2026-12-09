@@ -24,8 +24,7 @@ if TYPE_CHECKING:
     from bastaard.runto.plugin._runto import RuntoPlugin
 
 PLUGIN_ID = "plugins.bastaard.runto"
-EQ_FIND = "plugins.aardwolf.eq:item.find.by.name"
-EQ_GET = "plugins.aardwolf.eq:item.get"
+EQ_CARRIED = "plugins.aardwolf.eq:portal.list.carried"
 MAPPER = "plugins.client.mapper"
 HOLE = "11910"
 SHARD = "A Heliodor Shard"
@@ -67,8 +66,8 @@ class FakeApi:
         self.path_calls: list[tuple[str, str, bool, bool]] = []
         self.costs: dict[tuple[str, str], float] = {}
         self.eq_present = True
-        self.items: list[dict[str, Any]] = []
-        self.serials: set[int] = set()
+        self.carried: object = []
+        self.carried_calls = 0
         self.gmcp: dict[str, Any] = {}
         self.args: dict[str, Any] = {}
         self.record: dict[str, Any] = {}
@@ -92,10 +91,13 @@ class FakeApi:
             f"{MAPPER}:walk.start": self._walk_start,
             f"{MAPPER}:goto.start": self._goto_start,
             f"{MAPPER}:path.get": self._path_get,
-            EQ_FIND: lambda n: [i for i in self.items if n in i["name"]],
-            EQ_GET: lambda serial: {"serial": serial} if serial in self.serials else None,
+            EQ_CARRIED: self._carried_get,
         }
         return table[name]
+
+    def _carried_get(self) -> object:
+        self.carried_calls += 1
+        return self.carried
 
     def _gmcp_get(self, path: str, default: object = None) -> object:
         return self.gmcp.get(path, default)
@@ -408,34 +410,72 @@ def test_set_rules_changes_routing(env: Env) -> None:
     assert rules_text(env.fake.settings["rules"]) == env.fake.settings["rules"]
 
 
-def test_item_gated_clause_uses_eq(env: Env) -> None:
-    """An item the character has changes the room; without eq it counts as not owned."""
+def test_item_gated_clause_uses_carried_list(env: Env) -> None:
+    """A carried portal with exactly the name changes the room; eq absent counts as not owned."""
     env.fake.setting_set(
         PLUGIN_ID, "rules", '{"ruins": [{"item": "A Heliodor Shard", "go": 301}, {"go": 300}]}'
     )
-    env.fake.items = [{"name": SHARD, "itype": 20}]
+    env.fake.carried = [{"serial": 4, "name": SHARD, "level": 1}]
     env.walk("ruins")
     assert env.fake.walks[-1][0] == "301"
-    env.fake.items = [{"name": SHARD, "itype": 5}]
+    env.fake.carried = [{"serial": 4, "name": "A Heliodor Shard Fragment", "level": 1}]
     env.walk("ruins")
     assert env.fake.walks[-1][0] == "300"
-    env.fake.items = [{"name": SHARD, "itype": 20}]
+    env.fake.carried = []
+    env.walk("ruins")
+    assert env.fake.walks[-1][0] == "300"
+    env.fake.carried = [{"serial": 4, "name": SHARD, "level": 1}]
     env.fake.eq_present = False
     env.walk("ruins")
     assert env.fake.walks[-1][0] == "300"
 
 
-def test_serial_portal_needs_eq_item(env: Env) -> None:
-    """A portal that needs an item is used only when eq has the item."""
+def test_serial_portal_needs_carried_serial(env: Env) -> None:
+    """A portal that needs an item is used only when the carried list has its serial."""
     env.fake.exits["*"] = [
         {"touid": "10", "cost": 1, "requirement": {"level": 1, "tier": 0, "serial": 8}}
     ]
     env.walk("aylor")
     assert env.fake.walks[-1][0] == "9"
-    env.fake.serials.add(8)
+    env.fake.carried = [{"serial": 8, "name": "A Made Up Portal", "level": 1}]
     env.walk("aylor")
     assert env.fake.walks[-1][0] == "10"
     env.fake.eq_present = False
+    env.walk("aylor")
+    assert env.fake.walks[-1][0] == "9"
+
+
+def test_carried_list_is_read_once_per_trip(env: Env) -> None:
+    """Several item and serial checks in one trip read the carried list once."""
+    env.fake.setting_set(
+        PLUGIN_ID,
+        "rules",
+        '{"ruins": [{"item": "A Made Up Gem", "go": 301}, {"item": "A Made Up Rod", "go": 302},'
+        ' {"go": 300}]}',
+    )
+    env.fake.exits["*"] = [
+        {"touid": "10", "cost": 1, "requirement": {"level": 1, "tier": 0, "serial": 8}},
+        {"touid": "9", "cost": 2, "requirement": {"level": 1, "tier": 0, "serial": 9}},
+    ]
+    env.fake.carried = [{"serial": 8, "name": "A Made Up Rod", "level": 1}]
+    env.walk("ruins")
+    assert env.fake.walks[-1][0] == "302"
+    assert env.fake.carried_calls == 1
+
+
+@pytest.mark.parametrize("bad", [None, "nope", {"serial": 8, "name": "A Made Up Gem"}, 5])
+def test_non_list_carried_owns_nothing(env: Env, bad: object) -> None:
+    """A carried result that is not a list owns nothing, and does not raise."""
+    env.fake.setting_set(PLUGIN_ID, "rules", '{"ruins": [{"item": "A Made Up Gem", "go": 301}]}')
+    env.fake.carried = bad
+    env.walk("ruins")
+    assert env.fake.walks[-1][0] != "301"
+
+
+def test_legacy_item_only_rules_setting_loads(env: Env) -> None:
+    """A saved rules setting with an item-only, null-go rule loads and keeps the target."""
+    env.fake.setting_set(PLUGIN_ID, "rules", '{"aylor": [{"item": "A Made Up Wing", "go": null}]}')
+    env.fake.carried = [{"serial": 1, "name": "A Made Up Wing", "level": 1}]
     env.walk("aylor")
     assert env.fake.walks[-1][0] == "9"
 

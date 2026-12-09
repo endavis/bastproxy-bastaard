@@ -24,7 +24,6 @@ from ..libs import (
     DEFAULT_TIER,
     HOLE_COMMAND,
     HOLE_ROOM,
-    PORTAL_ITYPE,
     SETTING_RULES,
     SETTING_STARTROOMS,
     VIDBLAIN_AREAS,
@@ -44,8 +43,7 @@ from ..libs import (
 )
 
 MAPPER = "plugins.client.mapper"
-API_EQ_FIND = "plugins.aardwolf.eq:item.find.by.name"
-API_EQ_GET = "plugins.aardwolf.eq:item.get"
+API_EQ_CARRIED = "plugins.aardwolf.eq:portal.list.carried"
 GMCP_LEVEL = "char.status.level"
 GMCP_TIER = "char.base.tier"
 EVENT_ROOM_ARRIVED = "ev_plugins.client.mapper_room_arrived"
@@ -76,6 +74,7 @@ class _ApiMap(MapView):
     def __init__(self, plugin: "RuntoPlugin") -> None:
         self._plugin = plugin
         self._entrances: dict[str, set[str]] | None = None
+        self._carried_list: list[dict[str, Any]] | None = None
 
     def _map(self, name: str) -> Callable[..., Any]:
         result: Callable[..., Any] = self._plugin.api(f"{MAPPER}:{name}")
@@ -137,18 +136,26 @@ class _ApiMap(MapView):
         cost = path.get("cost")
         return float(cost) if isinstance(cost, (int, float)) else None
 
+    def _carried(self) -> list[dict[str, Any]]:
+        """Return the portals eq says the character carries, read once per trip."""
+        if self._carried_list is None:
+            carried: object = []
+            if self._plugin.api("libs.api:api.exists")(API_EQ_CARRIED):
+                carried = self._plugin.api(API_EQ_CARRIED)()
+            self._carried_list = (
+                [item for item in carried if isinstance(item, dict)]
+                if isinstance(carried, list)
+                else []
+            )
+        return self._carried_list
+
     def owns_item(self, name: str) -> bool:
-        """Return True when eq knows a portal item with exactly this name."""
-        if not self._plugin.api("libs.api:api.exists")(API_EQ_FIND):
-            return False
-        items: list[dict[str, Any]] = self._plugin.api(API_EQ_FIND)(name)
-        return any(item.get("itype") == PORTAL_ITYPE and item.get("name") == name for item in items)
+        """Return True when the character carries a portal with exactly this name."""
+        return any(item.get("name") == name for item in self._carried())
 
     def owns_serial(self, serial: object) -> bool:
-        """Return True when eq knows an item with this serial."""
-        if not self._plugin.api("libs.api:api.exists")(API_EQ_GET):
-            return False
-        return self._plugin.api(API_EQ_GET)(serial) is not None
+        """Return True when the character carries a portal with this serial."""
+        return any(item.get("serial") == serial for item in self._carried())
 
 
 class RuntoPlugin(BasePlugin):

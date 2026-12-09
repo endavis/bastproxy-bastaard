@@ -79,8 +79,6 @@ def test_defaults_parse_and_validate() -> None:
         ("nottingham", "1", (), "11077"),
         ("empyrean", "1", (), "14042"),
         ("nenukon", "1", (), "31784"),
-        ("sanctity", "77", ("A Bloody Griffin Wing",), "77"),
-        ("paradise", "77", (), "77"),
     ],
 )
 def test_lua_equivalence(area: str, uid: str, owned: tuple[str, ...], expected: str) -> None:
@@ -88,10 +86,20 @@ def test_lua_equivalence(area: str, uid: str, owned: tuple[str, ...], expected: 
     assert apply_rule(RULES[area], uid, owning(*owned)) == expected
 
 
-def test_checkportal_rules_keep_the_target() -> None:
-    """The four checkportal areas only gate on an item and keep the target."""
+def test_no_default_rule_does_nothing() -> None:
+    """Every default area has a clause that sends the walk somewhere; item-only rules are gone."""
+    assert all(any(c.go is not None for c in clauses) for clauses in RULES.values())
     for area in ("sanctity", "blackrose", "dsr", "paradise"):
-        assert all(c.go is None and c.item for c in RULES[area])
+        assert area not in RULES
+
+
+def test_legacy_item_only_rule_is_a_no_op() -> None:
+    """A saved rule with an item and a null go still loads and keeps the target."""
+    legacy = parse_rules({"madeup": [{"item": "A Made Up Wing", "go": None}]})
+    owns = owning("A Made Up Wing")
+    assert area_entry(legacy["madeup"], owns) is None
+    assert apply_rule(legacy["madeup"], "77", owns) == "77"
+    assert apply_rule(legacy["madeup"], "77", NONE) == "77"
 
 
 def test_area_entry() -> None:
@@ -100,7 +108,7 @@ def test_area_entry() -> None:
     assert area_entry(RULES["ruins"], NONE) == "16805"
     assert area_entry(RULES["ruins"], owning("A Crystal Shard")) == "16818"
     assert area_entry(RULES["sahuagin"], NONE) is None
-    assert area_entry(RULES["sanctity"], owning("A Bloody Griffin Wing")) is None
+    assert area_entry([Clause(item="A Made Up Wing", go=None)], owning("A Made Up Wing")) is None
     assert area_entry([Clause(go=None)], NONE) is None
     assert area_entry([], NONE) is None
 

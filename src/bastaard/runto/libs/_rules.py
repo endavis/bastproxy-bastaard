@@ -108,10 +108,6 @@ DEFAULT_RULES: dict[str, list[dict[str, Any]]] = {
     "foolish": [{"from": 25826, "go": 25825}],
     "lagoon": [{"to": 30561, "go": 30549}],
     "gauntlet": [{"from": 31686, "go": 31685}],
-    "sanctity": [{"item": "A Bloody Griffin Wing", "go": None}],
-    "blackrose": [{"item": "A Black Rose", "go": None}],
-    "dsr": [{"item": "Queen Angelina's Locket", "go": None}],
-    "paradise": [{"item": "a golem's ear", "go": None}],
 }
 
 DEFAULT_STARTROOMS: dict[str, int] = {

@@ -64,7 +64,7 @@ Steps 2 to 6 then pass the room they found through the whole rule, so a portal l
 entrance can still be moved by a clause. If no step finds a room, the plugin sends `runto <area>` to the MUD.
 
 A portal may be used when its level and tier requirement is met (`level + 10 * tier` against the
-portal's level, and the tier against its tier) and, for an item portal, the character has the item.
+portal's level, and the tier against its tier) and, for an item portal, the character carries the item (the carried portal list).
 Without a GMCP level the character counts as level 201, tier 0.
 
 `goto <room>` and `walk <room>` look the room up, apply the rule of the room's area when the
@@ -79,7 +79,7 @@ The `rules` setting holds JSON text: an object from an area keyword to a list of
 | :--- | :--- |
 | `go` | The room to walk to, or `null` to keep the target. Required. |
 | `from`, `to` | The clause matches target rooms from this number, up to this number. Either may be left out. |
-| `item` | The clause matches only while the character has a portal item with exactly this name. |
+| `item` | The clause matches only while the character carries a portal item with exactly this name. |
 
 The first clause that matches the target room wins. A clause with neither `from` nor `to` is
 unbounded: it matches every room, and it is also the one used in step 1 above. When no clause
@@ -93,7 +93,8 @@ A mistake is rejected with a message that says where, such as
 The defaults hold every rule of the Lua plugin, so each one can be seen and changed:
 `tirna`, `scarred`, `vlad`, `nottingham`, `empyrean`, `nenukon`, `cougarian`, `sahuagin`,
 `darklight`, `horath`, `deathtrap`, `uplanes`, `lplanes`, `ft1`, `ruins`, `fortress`, `helegear`,
-`foolish`, `lagoon`, `gauntlet`, and the item rules `sanctity`, `blackrose`, `dsr` and `paradise`.
+`foolish`, `lagoon` and `gauntlet`. The four Lua `checkportal` item rules (`sanctity`, `blackrose`,
+`dsr`, `paradise`) only kept the target, so they are not defaults.
 The default `startrooms` are `mistridge`, `zodiac`, `vlad`, `tirna` and `nottingham`.
 
 What changed from the Lua plugin:
@@ -104,9 +105,11 @@ What changed from the Lua plugin:
 - **`helegear`** used an undefined variable; it is ported to its intent, the target room.
 - **`rebellion`** was defined and never used, so it is not a default; it is the example below.
 - **Item portals.** Lua's `checkportal` created and deleted `*` portal exits as a side effect. The
-  plugin never changes exits for this. The Aardwolf mapper keeps item portals you record with
-  `#bp.client.mapper.portal <serial>`, and `sanctity`, `blackrose`, `dsr` and `paradise` only keep
-  the target, as in Lua.
+  plugin never changes exits for this. The Aardwolf mapper learns and tracks the portal items you
+  carry, and runto judges item rules and item portals by that carried list only.
+- **Carried portals only.** Ownership comes from the Aardwolf eq plugin's carried portal list, which
+  leaves out the vault and keyring. A saved rule with an `item` and a null `go`, such as the old
+  `sanctity`, still loads and keeps the target.
 - **Notes.** Only the target area's rooms are searched for a note, and exactly one must match.
   A note on a room outside the area is not found.
 - **No rule, no room.** Where Lua did nothing, the plugin sends the MUD `runto`.
@@ -196,15 +199,15 @@ To keep no rules at all:
 
 ### use a portal item for an area
 
-A clause with `item` applies only while you have that portal item. This sends you to 16853 while
+A clause with `item` applies only while you carry that portal item. This sends you to 16853 while
 you have the heliodor shard and to 16805 otherwise:
 
 ```text
 #bp.bastaard.runto.set rules '{"ruins": [{"item": "A Heliodor Shard", "go": 16853}, {"go": 16805}]}'
 ```
 
-To let the walk use an item portal, record it once with `#bp.client.mapper.portal <serial>`. The
-walk then uses it whenever you still have the item.
+The Aardwolf mapper learns and tracks the portal items you carry, so there is nothing to record.
+The walk uses an item portal whenever you carry the item; one in the vault or keyring does not count.
 
 ### get into Vidblain
 
