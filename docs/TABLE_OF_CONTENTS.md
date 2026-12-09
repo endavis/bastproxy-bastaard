@@ -21,6 +21,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Migration Guide](template/migration.md) - Migrate existing Python projects to use this template
 - [New Project Setup](template/new-project.md) - Create a new Python project from this template
 - [Production Deployment Guide](deployment/production.md) - Comprehensive guide for deploying Python applications to production
+- [Runto Plugin](plugins/runto.md) - Walk to an Aardwolf area or room by keyword, with editable rules for portals, notes and start rooms
 - [Template Management](template/manage.md) - Unified interface for creating projects, checking updates, and syncing
 - [Template Tools Reference](template/tools-reference.md) - Complete reference for all template tools in tools/pyproject_template/
 - [Usage Guide](usage/basics.md) - Package usage and development workflows
@@ -184,6 +185,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Release Automation & Security](development/release-and-automation.md) - Automated versioning, release management, and security tooling
 - [Review Focus Areas](development/ai/review-focus-areas.md) - Checklists for the errors, tests, types and comments focus areas available to every review and adversarial-review surface
 - [Ruff Auto-Fix on Edit Hook](development/ai/ruff-fix-hook.md) - PostToolUse hook that runs ruff --fix on edited Python files
+- [Runto Plugin](plugins/runto.md) - Walk to an Aardwolf area or room by keyword, with editable rules for portals, notes and start rooms
 - [Slash Commands and Workflows](development/ai/slash-commands.md) - Reference for the slash commands and dual-agent workflow this project ships with
 - [Template Management](template/manage.md) - Unified interface for creating projects, checking updates, and syncing
 - [Template Tools Reference](template/tools-reference.md) - Complete reference for all template tools in tools/pyproject_template/

@@ -38,11 +38,11 @@ bastproxy finds this package's plugins through its `bastproxy.plugins` entry poi
 `plugins.bastaard.<name>`. Load one from a client connected to the proxy:
 
 ```text
-#bp.core.pluginm.load plugins.bastaard.hello
+#bp.core.pluginm.load plugins.bastaard.runto
 ```
 
-`#bp.core.pluginm.list` lists every discovered plugin. The only plugin so far is `hello`, a
-placeholder that proves the package loads.
+`#bp.core.pluginm.list` lists every discovered plugin. The only plugin so far is `runto`; it needs
+`bastproxy-aardwolf` installed, because it reads the Aardwolf mapper. See [Runto](../plugins/runto.md).
 
 ### API Documentation
 
@@ -768,7 +768,7 @@ uv run pytest -v
 uv run mypy --show-error-codes --pretty src/
 
 # Check specific file
-uv run mypy src/bastaard/hello/plugin/_hello.py
+uv run mypy src/bastaard/runto/plugin/_runto.py
 ```
 
 #### Pre-commit Hook Failures

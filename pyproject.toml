@@ -300,8 +300,10 @@ source_paths = ["src/"]
 # does not create its parent directory (a top-level file works) (#1275).
 pytest_add_cli_args_test_selection = [
     "tests/test_bastproxy_entry_point.py",
-    "tests/test_hello_plugin.py",
     "tests/test_package_metadata.py",
+    "tests/test_runto_plugin.py",
+    "tests/test_runto_rules.py",
+    "tests/test_runto_target.py",
 ]
 # mutmut passes -x to pytest itself. --assert=plain skips assertion rewriting,
 # which mutmut has no use for: it reads only whether the tests pass (#839).

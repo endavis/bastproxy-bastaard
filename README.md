@@ -14,8 +14,9 @@ locally is the only CI.
 
 - A `bastaard` plugin package that bastproxy loads as `plugins.bastaard.*`, registered through
   the `bastproxy.plugins` entry point
-- A placeholder plugin, `plugins.bastaard.hello`, that proves the package loads; the first real
-  plugins (`runto`, `cpmobs`) follow in later issues
+- `plugins.bastaard.runto`: walk to an Aardwolf area or room by keyword, choosing portals, notes
+  and start rooms by editable rules; see [the runto page](docs/plugins/runto.md). It needs
+  `bastproxy-aardwolf`. `cpmobs` follows in a later issue
 - Modern tooling: `uv` for deps, `ruff` for format/lint, `mypy` in strict mode
 - Release automation: hatch-vcs + commitizen-driven tagging and changelog
 

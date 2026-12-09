@@ -21,11 +21,11 @@ Complete API documentation for bastproxy-bastaard, auto-generated from source co
       show_source: false
       members: false
 
-## Hello Plugin
+## Runto Plugin
 
-A placeholder plugin, `plugins.bastaard.hello`, that proves the package loads in bastproxy.
+The pure rules, target choice and Vidblain helpers of `plugins.bastaard.runto`.
 
-::: bastaard.hello
+::: bastaard.runto.libs
     options:
       show_root_heading: true
       show_root_full_path: true

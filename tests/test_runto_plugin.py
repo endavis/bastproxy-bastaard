@@ -1,0 +1,499 @@
+"""Tests for the runto plugin, with a stubbed API."""
+
+import ast
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
+
+import pytest
+
+import bastaard
+from bastaard.runto.libs import (
+    DEFAULT_RULES,
+    DEFAULT_STARTROOMS,
+    canonical,
+    rules_problem,
+    rules_text,
+)
+
+if TYPE_CHECKING:
+    from bastproxy.libs.records import NetworkData
+    from bastproxy.plugins.core.commands import CommandResult
+
+    from bastaard.runto.plugin._runto import RuntoPlugin
+
+PLUGIN_ID = "plugins.bastaard.runto"
+EQ_FIND = "plugins.aardwolf.eq:item.find.by.name"
+EQ_GET = "plugins.aardwolf.eq:item.get"
+MAPPER = "plugins.client.mapper"
+HOLE = "11910"
+SHARD = "A Heliodor Shard"
+
+
+class FakeApi:
+    """A stand-in for the bastproxy API, the mapper and eq."""
+
+    def __init__(self) -> None:
+        self.settings: dict[str, Any] = {}
+        self.converters: dict[str, Callable[[Any], Any]] = {}
+        self.validators: dict[str, Callable[[Any], str]] = {}
+        self.setting_kwargs: dict[str, dict[str, Any]] = {}
+        self.areas: list[dict[str, Any]] = [
+            {"uid": "aylor", "name": "City of Aylor"},
+            {"uid": "horath", "name": "Horath Hills"},
+            {"uid": "ruins", "name": "The Ruins"},
+            {"uid": "sendhian", "name": "Sendhian"},
+            {"uid": "vidblain", "name": "Vidblain"},
+        ]
+        self.rooms: dict[str, str] = {
+            "9": "aylor",
+            "10": "aylor",
+            "150": "horath",
+            "300": "ruins",
+            "40": "sendhian",
+            "30": "vidblain",
+            "31": "vidblain",
+            "5": "outside",
+            HOLE: "outside",
+        }
+        self.exits: dict[str, list[dict[str, Any]]] = {}
+        self.current: str | None = "5"
+        self.walks: list[tuple[str, bool, bool]] = []
+        self.walk_result = True
+        self.exit_adds: list[tuple[Any, ...]] = []
+        self.exit_removes: list[tuple[Any, ...]] = []
+        self.eq_present = True
+        self.items: list[dict[str, Any]] = []
+        self.serials: set[int] = set()
+        self.gmcp: dict[str, Any] = {}
+        self.args: dict[str, Any] = {}
+        self.record: dict[str, Any] = {}
+
+    def __call__(self, name: str) -> Callable[..., Any]:
+        """Return the fake for an API name."""
+        table: dict[str, Callable[..., Any]] = {
+            "plugins.core.settings:setting.add": self._setting_add,
+            "plugins.core.settings:setting.get": lambda pid, n: self.settings[n],
+            "plugins.core.settings:setting.set": self.setting_set,
+            "plugins.core.commands:command.current.args.get": lambda: self.args,
+            "plugins.core.events:event.current.record.get": lambda: self.record,
+            "libs.net.protocols:gmcp.value.get": self._gmcp_get,
+            "libs.api:api.exists": self._api_exists,
+            f"{MAPPER}:area.list": lambda: self.areas,
+            f"{MAPPER}:room.get": self._room_get,
+            f"{MAPPER}:room.list": self._room_list,
+            f"{MAPPER}:room.note.get": lambda uid: None,
+            f"{MAPPER}:room.current.get": lambda: self.current,
+            f"{MAPPER}:exit.list": lambda uid: self.exits.get(uid, []),
+            f"{MAPPER}:exit.add": self._exit_add,
+            f"{MAPPER}:exit.remove": lambda *a: self.exit_removes.append(a),
+            f"{MAPPER}:walk.start": self._walk_start,
+            EQ_FIND: lambda n: [i for i in self.items if n in i["name"]],
+            EQ_GET: lambda serial: {"serial": serial} if serial in self.serials else None,
+        }
+        return table[name]
+
+    def _gmcp_get(self, path: str, default: object = None) -> object:
+        return self.gmcp.get(path, default)
+
+    def _api_exists(self, name: str) -> bool:
+        return self.eq_present if name.startswith("plugins.aardwolf.eq") else True
+
+    def _setting_add(
+        self,
+        pid: str,
+        name: str,
+        default: str,
+        stype: Callable[[Any], Any],
+        help: str,
+        nocolor: bool,
+        validator: Callable[[Any], str],
+    ) -> None:
+        self.converters[name] = stype
+        self.validators[name] = validator
+        self.setting_kwargs[name] = {"nocolor": nocolor, "validator": validator}
+        self.settings[name] = stype(default)
+
+    def setting_set(self, pid: str, name: str, value: object) -> bool:
+        """Store a value the way the settings plugin does."""
+        converted = self.converters[name](value)
+        error = self.validators[name](converted)
+        if error:
+            raise ValueError(error)
+        self.settings[name] = converted
+        return True
+
+    def _room_get(self, uid: str) -> dict[str, Any] | None:
+        return {"uid": uid, "area": self.rooms[uid]} if uid in self.rooms else None
+
+    def _room_list(self, area: str | None = None) -> list[dict[str, Any]]:
+        return [{"uid": u} for u, a in self.rooms.items() if a == area]
+
+    def _exit_add(self, *args: object) -> bool:
+        self.exit_adds.append(args)
+        return True
+
+    def _walk_start(self, target: str, portals: bool = True, recalls: bool = True) -> bool:
+        self.walks.append((target, portals, recalls))
+        return self.walk_result
+
+
+class Env:
+    """The plugin under test with its fake API and captured mud and client lines."""
+
+    def __init__(
+        self, plugin: "RuntoPlugin", fake: FakeApi, mud: list[str], client: list[str]
+    ) -> None:
+        self.plugin = plugin
+        self.fake = fake
+        self.mud = mud
+        self.client = client
+
+    def runto(self, *words: str, noportal: bool = False) -> "CommandResult":
+        """Run the runto command."""
+        self.fake.args = {"target": list(words), "noportal": noportal}
+        result: CommandResult = self.plugin._command_runto()
+        return result
+
+    def gr(self, uid: str) -> "CommandResult":
+        """Run the gr command."""
+        self.fake.args = {"uid": uid}
+        result: CommandResult = self.plugin._command_gr()
+        return result
+
+    def event(self, callback: Callable[[], None], **record: object) -> None:
+        """Call an event callback with a record."""
+        self.fake.record = record
+        callback()
+
+
+def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake: FakeApi) -> Env:
+    """Build a plugin with a fake API and fake sends, and load it."""
+    monkeypatch.setenv("BASTPROXY_HOME", str(tmp_path))
+    from bastaard.runto.plugin import _runto
+
+    mud: list[str] = []
+    client: list[str] = []
+
+    class FakeMud:
+        def __init__(self, message: "NetworkData") -> None:
+            self.message = message
+
+        def __call__(self) -> None:
+            mud.extend(str(item.line) for item in self.message)
+
+    class FakeClient(FakeMud):
+        def __call__(self) -> None:
+            client.extend(str(item.line) for item in self.message)
+
+    monkeypatch.setattr(_runto, "SendDataDirectlyToMud", FakeMud)
+    monkeypatch.setattr(_runto, "SendDataDirectlyToClient", FakeClient)
+    plugin = _runto.RuntoPlugin.__new__(_runto.RuntoPlugin)
+    plugin.plugin_id = PLUGIN_ID
+    plugin.api = MagicMock(side_effect=fake)
+    plugin._phook_init_plugin()
+    plugin._phook_initialize()
+    return Env(plugin, fake, mud, client)
+
+
+@pytest.fixture
+def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Env]:
+    """A loaded plugin; the character is in room 5 of no mapped area."""
+    yield build(monkeypatch, tmp_path, FakeApi())
+
+
+def test_plugin_is_discovered(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The loader finds runto without errors, and the hello placeholder is gone."""
+    monkeypatch.setenv("BASTPROXY_HOME", str(tmp_path))
+    from bastproxy.libs.plugins.imputils import find_packages_and_plugins
+
+    root = Path(bastaard.__file__).resolve().parent
+    result = find_packages_and_plugins(root, "bastaard.")
+    assert not result.errors
+    ids = {p["plugin_id"] for p in result.plugins}
+    assert "bastaard.runto" in ids
+    assert "bastaard.hello" not in ids
+    assert not (root / "hello").exists()
+
+
+def test_plugin_metadata_parses(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The core reads the PLUGIN_* metadata from the package ``__init__``."""
+    monkeypatch.setenv("BASTPROXY_HOME", str(tmp_path))
+    from bastproxy.libs.plugins.plugininfo import PluginInfo
+
+    package_path = Path(bastaard.__file__).resolve().parent / "runto"
+    info = PluginInfo(PLUGIN_ID)
+    info.package_path = package_path
+    info.package_init_file_path = package_path / "__init__.py"
+    info.package_import_location = "bastaard.runto"
+    info.update_from_init()
+
+    assert info.import_errors == []
+    assert info.is_plugin
+    assert info.name == "Bastaard Runto"
+    assert info.author == "Bast"
+    assert info.version == 1
+    assert not info.is_required
+    assert "plugins.client.mapper" in info.dependencies
+    assert "plugins.aardwolf.mapper" in info.dependencies
+
+
+def test_plugin_class_imports_through_the_loader(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The plugin module imports and exposes a ``BasePlugin`` subclass as ``Plugin``."""
+    monkeypatch.setenv("BASTPROXY_HOME", str(tmp_path))
+    from bastproxy.libs.plugins.imputils import importmodule
+    from bastproxy.plugins._baseplugin import BasePlugin
+
+    loaded = importmodule("bastaard.runto.plugin")
+    assert loaded["success"], loaded["exception"]
+    assert issubclass(loaded["module"].Plugin, BasePlugin)
+
+
+def test_plugin_imports_no_other_plugin() -> None:
+    """A plugin reaches another through its API: no import from another plugin's package."""
+    root = Path(bastaard.__file__).resolve().parent / "runto"
+    for path in root.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                assert not node.module.startswith("aardwolf"), path
+                if node.module.startswith("bastproxy.plugins"):
+                    assert node.module.split(".")[2] in {"_baseplugin"} or node.module in {
+                        "bastproxy.plugins.core.commands",
+                        "bastproxy.plugins.core.events",
+                    }, path
+
+
+def test_after_load_adds_both_settings(env: Env) -> None:
+    """The settings hold the canonical default text, with nocolor and a validator."""
+    assert env.fake.settings["rules"] == canonical(DEFAULT_RULES)
+    assert env.fake.settings["startrooms"] == canonical(DEFAULT_STARTROOMS)
+    for kwargs in env.fake.setting_kwargs.values():
+        assert kwargs["nocolor"] is True
+        assert callable(kwargs["validator"])
+
+
+def test_runto_area_walks(env: Env) -> None:
+    """runto <area> walks to the chosen room with portals and recalls."""
+    result = env.runto("aylor")
+    assert result.success
+    assert env.fake.walks == [("9", True, True)]
+
+
+def test_runto_noportal(env: Env) -> None:
+    """--noportal (and -n, the same flag) turns portals off in the walk."""
+    env.runto("aylor", noportal=True)
+    assert env.fake.walks == [("9", False, True)]
+
+
+def test_runto_area_name_is_joined(env: Env) -> None:
+    """A multi-word area name is joined."""
+    env.runto("city", "of", "aylor")
+    assert env.fake.walks == [("9", True, True)]
+
+
+def test_runto_rule_applies(env: Env) -> None:
+    """An area with a default rule goes where the rule says."""
+    env.runto("horath")
+    assert env.fake.walks == [("112", True, True)]
+
+
+def test_unknown_text_goes_to_the_mud(env: Env) -> None:
+    """runto xyz is sent to the mud and nothing walks."""
+    result = env.runto("xyz")
+    assert result.success
+    assert env.mud == ["runto xyz"]
+    assert env.fake.walks == []
+
+
+def test_room_not_in_the_map(env: Env) -> None:
+    """A room number the map lacks is reported and nothing is sent."""
+    result = env.runto("99999")
+    assert not result.success
+    assert "room 99999 is not in the map" in result.message[0]
+    assert env.mud == []
+    assert env.fake.walks == []
+
+
+def test_gr_walks_and_already_there(env: Env) -> None:
+    """gr walks to a room; in the room it says so."""
+    assert env.gr("150").success
+    assert env.fake.walks == [("112", True, True)]
+    env.fake.current = "10"
+    result = env.gr("10")
+    assert result.success
+    assert "already" in result.message[0]
+    assert len(env.fake.walks) == 1
+
+
+def test_walk_failure(env: Env) -> None:
+    """walk.start returning False gives a failure result."""
+    env.fake.walk_result = False
+    result = env.runto("aylor")
+    assert not result.success
+    assert "current room is not known" in result.message[0]
+
+
+def test_setstart(env: Env) -> None:
+    """setstart merges the room into the setting and the next runto walks there."""
+    env.fake.current = "10"
+    result = env.plugin._command_setstart()
+    assert result.success
+    assert result.message == ["Zone: aylor now has start room of 10"]
+    assert '"aylor": 10' in env.fake.settings["startrooms"]
+    assert '"zodiac": 15857' in env.fake.settings["startrooms"]
+    env.fake.current = "5"
+    env.runto("aylor")
+    assert env.fake.walks == [("10", True, True)]
+
+
+def test_setstart_unknown_room(env: Env) -> None:
+    """With an unknown current room it fails and changes nothing."""
+    before = env.fake.settings["startrooms"]
+    env.fake.current = None
+    assert not env.plugin._command_setstart().success
+    env.fake.current = "777"
+    assert not env.plugin._command_setstart().success
+    assert env.fake.settings["startrooms"] == before
+
+
+def test_set_rules_changes_routing(env: Env) -> None:
+    """Editing the rules setting changes where runto walks, with no code change."""
+    env.fake.setting_set(PLUGIN_ID, "rules", '{"aylor": [{"go": 10}]}')
+    env.runto("aylor")
+    assert env.fake.walks[-1] == ("10", True, True)
+    with pytest.raises(ValueError, match="rules: not JSON"):
+        env.fake.setting_set(PLUGIN_ID, "rules", "nope")
+    assert rules_problem(env.fake.settings["rules"]) == ""
+    assert rules_text(env.fake.settings["rules"]) == env.fake.settings["rules"]
+
+
+def test_item_gated_clause_uses_eq(env: Env) -> None:
+    """An item the character has changes the room; without eq it counts as not owned."""
+    env.fake.setting_set(
+        PLUGIN_ID, "rules", '{"ruins": [{"item": "A Heliodor Shard", "go": 301}, {"go": 300}]}'
+    )
+    env.fake.items = [{"name": SHARD, "itype": 20}]
+    env.runto("ruins")
+    assert env.fake.walks[-1][0] == "301"
+    env.fake.items = [{"name": SHARD, "itype": 5}]
+    env.runto("ruins")
+    assert env.fake.walks[-1][0] == "300"
+    env.fake.items = [{"name": SHARD, "itype": 20}]
+    env.fake.eq_present = False
+    env.runto("ruins")
+    assert env.fake.walks[-1][0] == "300"
+
+
+def test_serial_portal_needs_eq_item(env: Env) -> None:
+    """A portal that needs an item is used only when eq has the item."""
+    env.fake.exits["*"] = [
+        {"touid": "10", "cost": 1, "requirement": {"level": 1, "tier": 0, "serial": 8}}
+    ]
+    env.runto("aylor")
+    assert env.fake.walks[-1][0] == "9"
+    env.fake.serials.add(8)
+    env.runto("aylor")
+    assert env.fake.walks[-1][0] == "10"
+    env.fake.eq_present = False
+    env.runto("aylor")
+    assert env.fake.walks[-1][0] == "9"
+
+
+def test_level_comes_from_gmcp(env: Env) -> None:
+    """The portal's level is checked against GMCP, and 201 is assumed when it is missing."""
+    env.fake.exits["*"] = [{"touid": "10", "cost": 1, "requirement": {"level": 150, "tier": 0}}]
+    env.fake.gmcp = {"char.status.level": 100, "char.base.tier": 0}
+    env.runto("aylor")
+    assert env.fake.walks[-1][0] == "9"
+    env.fake.gmcp = {}
+    env.runto("aylor")
+    assert env.fake.walks[-1][0] == "10"
+
+
+# the Vidblain hole
+
+
+def hole_exit(touid: str) -> dict[str, Any]:
+    """Return the hole exit."""
+    return {"dir": "enter hole", "touid": touid, "cost": 1}
+
+
+def test_known_hole_walks_normally(env: Env) -> None:
+    """With the hole known there is no trip and no exit added."""
+    env.fake.exits[HOLE] = [hole_exit("30")]
+    env.runto("sendhian")
+    assert env.fake.walks == [("40", True, True)]
+    assert env.fake.exit_adds == []
+
+
+def test_unknown_hole_first_trip(env: Env) -> None:
+    """The first trip walks to the hole, goes in, learns the exit, then walks on."""
+    env.runto("sendhian")
+    assert env.fake.walks == [(HOLE, True, True)]
+    env.event(env.plugin._eventcb_walk_done, target=HOLE)
+    assert env.mud == ["enter hole"]
+    env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
+    assert env.fake.exit_adds == [(HOLE, "enter hole", "30", 1, None)]
+    assert env.fake.walks[-1] == ("40", True, True)
+    assert env.fake.exit_removes == []
+    env.event(env.plugin._eventcb_walk_done, target="40")
+    assert env.mud == ["enter hole"]
+
+
+def test_trip_from_the_hole_room_goes_in_at_once(env: Env) -> None:
+    """In the hole room already, the command is sent without walking."""
+    env.fake.current = HOLE
+    env.runto("sendhian")
+    assert env.mud == ["enter hole"]
+    assert env.fake.walks == []
+
+
+def test_trip_walk_failure_reported(env: Env) -> None:
+    """A trip that cannot start reports the unknown room and keeps nothing pending."""
+    env.fake.walk_result = False
+    assert not env.runto("sendhian").success
+    env.event(env.plugin._eventcb_walk_done, target=HOLE)
+    assert env.mud == []
+
+
+def test_portal_landing_is_not_recorded(env: Env) -> None:
+    """An arrival that is a portal landing is not taken for the hole."""
+    env.fake.exits["*"] = [{"touid": "30", "cost": 1, "requirement": None}]
+    env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
+    assert env.fake.exit_adds == []
+
+
+def test_known_exit_is_never_overwritten(env: Env) -> None:
+    """An owner's known exit is not passed to exit.add."""
+    env.fake.exits[HOLE] = [hole_exit("31")]
+    env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
+    assert env.fake.exit_adds == []
+    assert env.fake.exit_removes == []
+
+
+def test_unexplored_hole_exit_is_filled_in(env: Env) -> None:
+    """A hole exit that leads to -1 counts as unknown and gets filled in."""
+    env.fake.exits[HOLE] = [hole_exit("-1")]
+    env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
+    assert env.fake.exit_adds == [(HOLE, "enter hole", "30", 1, None)]
+
+
+def test_arrival_after_pending_start_failure_reports(env: Env) -> None:
+    """When the walk on cannot start, the client is told."""
+    env.runto("sendhian")
+    env.fake.walk_result = False
+    env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
+    assert env.client == ["runto: could not start the walk to 40"]
+
+
+def test_walk_failed_and_disconnect_clear_the_trip(env: Env) -> None:
+    """A failed walk or a disconnect ends the pending trip."""
+    for callback in (env.plugin._eventcb_walk_failed, env.plugin._eventcb_disconnect):
+        env.runto("sendhian")
+        env.event(callback)
+        env.event(env.plugin._eventcb_walk_done, target=HOLE)
+        assert env.mud == []
+        env.fake.walks.clear()
