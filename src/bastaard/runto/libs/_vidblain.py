@@ -24,7 +24,10 @@ def hole_touid(exits: Iterable[dict[str, Any]]) -> str | None:
 
 
 def needs_hole(target_area: str | None, current_area: str | None, hole_known: bool) -> bool:
-    """Return True when a first trip through the hole is needed before the real walk."""
+    """Return True when the trip must go through the hole first, then on from the landing room.
+
+    A known hole needs no trip, so a caller that always wants the split passes hole_known=False.
+    """
     if hole_known or target_area is None:
         return False
     if target_area.lower() not in VIDBLAIN_AREAS:

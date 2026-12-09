@@ -207,7 +207,9 @@ through it. The first `goto` or `walk` into `vidblain`, `sendhian`, `omentor`, `
 from outside walks to 11910 (always a walk, because only a walk tells the plugin it has arrived) and
 sends `enter hole`. The plugin watches where you arrive, stores the exit `enter hole` from 11910,
 and goes on to the real target the way you asked: `goto` sends the whole path, `walk` walks it. From then on the mapper paths
-through the stored exit. The plugin never removes or overwrites an exit that is already known, and
+through the stored exit. `goto` still splits the trip at the hole even when it is known, because where
+`enter hole` lands varies, so the path after it is planned from the room you arrive in; `walk` just
+walks. The plugin never removes or overwrites an exit that is already known, and
 fills in one that leads to `-1`.
 
 ## Design notes

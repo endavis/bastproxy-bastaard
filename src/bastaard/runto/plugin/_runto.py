@@ -229,7 +229,9 @@ class RuntoPlugin(BasePlugin):
         if plan.action == "here" or plan.target is None:
             return CommandResult(True, [f"runto: already in room {plan.target}"])
         target = plan.target
-        if needs_hole(plan.area, self._area_of(current), self._hole_known()):
+        # a goto always splits at the hole, even a known one: where `enter hole` lands varies, so
+        # the path after it is planned from the landing room; a walk re-routes and just walks
+        if needs_hole(plan.area, self._area_of(current), self._hole_known() and not whole):
             self._pending = _Trip(target, plan.portals, whole)
             if current == HOLE_ROOM:
                 self._send_to_mud(HOLE_COMMAND)

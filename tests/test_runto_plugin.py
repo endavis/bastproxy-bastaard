@@ -594,6 +594,54 @@ def test_goto_first_trip_walks_to_the_hole_then_goes(env: Env) -> None:
     assert env.fake.walks == [(HOLE, True, True)]
 
 
+def _known_hole_split(env: Env, command: str, portals: bool) -> None:
+    """Run a goto-style command into Vidblain with the hole known and check the split."""
+    env.fake.exits[HOLE] = [hole_exit("30")]
+    getattr(env, command)("sendhian", noportal=not portals)
+    assert env.fake.walks == [(HOLE, portals, True)]
+    assert env.fake.gotos == []
+    env.event(env.plugin._eventcb_walk_done, target=HOLE)
+    assert env.mud == ["enter hole"]
+    env.event(env.plugin._eventcb_room_arrived, uid="31", previous=HOLE)
+    assert env.fake.gotos == [("40", portals, True)]
+    assert env.fake.walks == [(HOLE, portals, True)]
+    assert env.fake.exit_adds == []
+
+
+def test_goto_known_hole_still_splits_at_the_hole(env: Env) -> None:
+    """The landing room varies, so goto plans the rest from where it lands."""
+    _known_hole_split(env, "goto", True)
+
+
+def test_runto_known_hole_still_splits_at_the_hole(env: Env) -> None:
+    """runto does what goto does."""
+    _known_hole_split(env, "runto", True)
+
+
+def test_goto_known_hole_split_keeps_noportal(env: Env) -> None:
+    """-n applies to both legs of the split trip."""
+    _known_hole_split(env, "goto", False)
+
+
+def test_goto_known_hole_inside_vidblain_is_one_goto(env: Env) -> None:
+    """A goto that does not cross the hole is a single goto, with the hole known."""
+    env.fake.exits[HOLE] = [hole_exit("30")]
+    env.fake.current = "30"
+    env.goto("sendhian")
+    assert env.fake.gotos == [("40", True, True)]
+    assert env.fake.walks == []
+    assert env.mud == []
+
+
+def test_goto_known_hole_outside_vidblain_is_one_goto(env: Env) -> None:
+    """A goto to an area outside Vidblain is a single goto, with the hole known."""
+    env.fake.exits[HOLE] = [hole_exit("30")]
+    env.goto("aylor")
+    assert env.fake.gotos == [("9", True, True)]
+    assert env.fake.walks == []
+    assert env.mud == []
+
+
 def test_walk_first_trip_walks_on(env: Env) -> None:
     """A walk trip walks on after the hole."""
     env.walk("sendhian")
