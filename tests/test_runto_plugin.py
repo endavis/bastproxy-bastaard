@@ -65,6 +65,7 @@ class FakeApi:
         self.goto_result = True
         self.paths: dict[str, dict[str, Any]] = {}
         self.path_calls: list[tuple[str, str, bool, bool]] = []
+        self.costs: dict[tuple[str, str], float] = {}
         self.eq_present = True
         self.items: list[dict[str, Any]] = []
         self.serials: set[int] = set()
@@ -130,7 +131,7 @@ class FakeApi:
         return {"uid": uid, "area": self.rooms[uid]} if uid in self.rooms else None
 
     def _room_list(self, area: str | None = None) -> list[dict[str, Any]]:
-        return [{"uid": u} for u, a in self.rooms.items() if a == area]
+        return [{"uid": u, "area": a} for u, a in self.rooms.items() if area is None or a == area]
 
     def _walk_start(self, target: str, portals: bool = True, recalls: bool = True) -> bool:
         self.walks.append((target, portals, recalls))
@@ -140,6 +141,9 @@ class FakeApi:
         self, start: str, target: str, portals: bool = True, recalls: bool = True
     ) -> dict[str, Any] | None:
         self.path_calls.append((start, target, portals, recalls))
+        cost = self.costs.get((start, target))
+        if cost is not None:
+            return {"cost": cost}
         return self.paths.get(target)
 
     def _goto_start(self, target: str, portals: bool = True, recalls: bool = True) -> bool:
@@ -294,6 +298,26 @@ def test_walk_area_walks(env: Env) -> None:
     result = env.walk("aylor")
     assert result.success
     assert env.fake.walks == [("9", True, True)]
+
+
+def test_runto_area_goes_to_the_cheapest_entrance(env: Env) -> None:
+    """Exits from other areas make entrances; `*`, `**`, -1 and same-area exits do not."""
+    env.fake.rooms["11"] = "aylor"
+    env.fake.rooms["12"] = "aylor"
+    env.fake.exits = {
+        "*": [{"touid": "9"}],
+        "**": [{"touid": "9"}],
+        "5": [{"touid": "-1"}, {"touid": "12"}],
+        "150": [{"touid": "11"}, {"touid": "10"}],
+        "9": [{"touid": "10"}],
+    }
+    env.fake.costs = {("5", "11"): 7.0, ("5", "12"): 2.0}
+    env.walk("aylor", noportal=True)
+    assert env.fake.walks == [("12", True, True)]
+    env.fake.walks.clear()
+    env.fake.costs = {}
+    env.walk("aylor", noportal=True)
+    assert env.fake.walks == [("10", True, True)]
 
 
 def test_runto_noportal(env: Env) -> None:

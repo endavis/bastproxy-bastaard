@@ -49,6 +49,8 @@ class FakeMap(MapView):
         self.exits: list[dict[str, Any]] = []
         self.items: set[str] = set()
         self.serials: set[int] = set()
+        self.entrance_rooms: dict[str, list[str]] = {}
+        self.costs: dict[tuple[str, str], float] = {}
 
     def areas(self) -> list[dict[str, Any]]:
         return AREAS
@@ -64,6 +66,12 @@ class FakeMap(MapView):
 
     def portals(self) -> list[dict[str, Any]]:
         return self.exits
+
+    def entrances(self, area: str) -> list[str]:
+        return self.entrance_rooms.get(area, [])
+
+    def path_cost(self, start: str, target: str) -> float | None:
+        return self.costs.get((start, target))
 
     def owns_item(self, name: str) -> bool:
         return name in self.items
@@ -132,6 +140,80 @@ def test_lowest_room_when_nothing_else_applies() -> None:
     """Step 5: the lowest numeric uid."""
     plan = go(FakeMap(), "aylor")
     assert plan == Plan("walk", "9", "aylor", "lowest")
+
+
+def test_entrance_beats_lowest() -> None:
+    """An area with an entrance goes there instead of to the lowest room."""
+    view = FakeMap()
+    view.entrance_rooms["aylor"] = ["10"]
+    plan = go(view, "aylor")
+    assert plan.target == "10"
+    assert plan.via == "entrance"
+
+
+def test_cheapest_entrance_wins() -> None:
+    """With several entrances the cheapest path from the current room wins."""
+    view = FakeMap()
+    view.entrance_rooms["cougarian"] = ["647", "700"]
+    view.costs = {("5", "647"): 9.0, ("5", "700"): 3.0}
+    assert go(view, "cougarian").target == "700"
+    view.costs[("5", "647")] = 3.0
+    assert go(view, "cougarian").target == "647"
+
+
+def test_entrance_without_a_path_is_lowest_entrance() -> None:
+    """With no path to any entrance, the lowest-numbered entrance is chosen."""
+    view = FakeMap()
+    view.entrance_rooms["cougarian"] = ["700", "647"]
+    assert go(view, "cougarian").target == "647"
+
+
+def test_entrance_with_unknown_current_is_lowest_entrance() -> None:
+    """With an unknown current room the costs are not used."""
+    view = FakeMap()
+    view.entrance_rooms["cougarian"] = ["700", "647"]
+    view.costs = {("5", "700"): 1.0}
+    assert go(view, "cougarian", current=None).target == "647"
+    assert go(view, "cougarian", current="99999").target == "647"
+
+
+def test_entrance_uses_only_reachable_entrances() -> None:
+    """An entrance with a path beats a lower one with none."""
+    view = FakeMap()
+    view.entrance_rooms["cougarian"] = ["647", "700"]
+    view.costs = {("5", "700"): 4.0}
+    assert go(view, "cougarian").target == "700"
+
+
+def test_no_entrance_falls_back_to_lowest() -> None:
+    """An area with no mapped entrance still goes to the lowest room."""
+    plan = go(FakeMap(), "cougarian")
+    assert (plan.target, plan.via) == ("647", "lowest")
+
+
+def test_rule_portal_note_start_beat_entrance() -> None:
+    """Rules, portals, notes and start rooms still win over the entrance."""
+    view = FakeMap()
+    view.entrance_rooms["aylor"] = ["10"]
+    assert go(view, "aylor", startrooms={"aylor": 9}).target == "9"
+    view.notes["9"] = "aylor"
+    assert go(view, "aylor").via == "note"
+    view.notes.clear()
+    view.exits = [portal("9")]
+    assert go(view, "aylor").via == "portal"
+    assert go(view, "aylor", noportal=True).via == "entrance"
+    rules = parse_rules({"aylor": [{"go": 9}]})
+    assert go(view, "aylor", rules=rules).via == "rule"
+
+
+def test_rule_applies_to_the_entrance_outside_the_area() -> None:
+    """A clause with no 'from' moves an entrance when the character is in another area."""
+    view = FakeMap()
+    view.entrance_rooms["cougarian"] = ["700"]
+    rules = parse_rules({"cougarian": [{"from": 700, "go": 14316}]})
+    plan = go(view, "cougarian", rules=rules)
+    assert (plan.target, plan.via) == ("14316", "entrance")
+    assert go(view, "cougarian", rules=rules, current="647").target == "700"
 
 
 def test_start_room_beats_lowest() -> None:

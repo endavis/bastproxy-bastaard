@@ -52,11 +52,16 @@ For `goto <area>` and `walk <area>` the plugin takes the first step that finds a
    cost, then the lower room number.
 3. The one room of the area whose note is the area keyword.
 4. The area's entry in `startrooms`.
-5. The lowest room number of the area.
+5. The area's entrance: a room of the area that has an exit from a room of a different area.
+   Exits from `*` and `**` (portals and recalls) and unexplored exits (to room `-1`) do not count.
+   With several entrances the plugin picks the one with the cheapest mapper path from the current
+   room (portals and recalls allowed, as the walk would use them); with no path to any of them, or
+   with an unknown current room, it picks the lowest-numbered entrance.
+6. The lowest room number of the area, when the map has no entrance for it.
 
 The rule applies only when the character is in another area, or in one the map does not know.
-Steps 2 to 5 then pass the room they found through the whole rule, so a portal landing can still
-be moved by a clause. If no step finds a room, the plugin sends `runto <area>` to the MUD.
+Steps 2 to 6 then pass the room they found through the whole rule, so a portal landing or an
+entrance can still be moved by a clause. If no step finds a room, the plugin sends `runto <area>` to the MUD.
 
 A portal may be used when its level and tier requirement is met (`level + 10 * tier` against the
 portal's level, and the tier against its tier) and, for an item portal, the character has the item.

@@ -75,6 +75,7 @@ class _ApiMap(MapView):
 
     def __init__(self, plugin: "RuntoPlugin") -> None:
         self._plugin = plugin
+        self._entrances: dict[str, set[str]] | None = None
 
     def _map(self, name: str) -> Callable[..., Any]:
         result: Callable[..., Any] = self._plugin.api(f"{MAPPER}:{name}")
@@ -104,6 +105,37 @@ class _ApiMap(MapView):
         """Return the exits that leave from ``*``."""
         result: list[dict[str, Any]] = self._map("exit.list")(ANYWHERE[0])
         return result
+
+    def _entrance_index(self) -> dict[str, set[str]]:
+        """Return, for each room, the areas of the rooms with an exit into it; built once."""
+        if self._entrances is None:
+            rooms: list[dict[str, Any]] = self._map("room.list")()
+            areas = {str(room["uid"]): str(room.get("area") or "").lower() for room in rooms}
+            index: dict[str, set[str]] = {}
+            for uid, area in areas.items():
+                if not area:
+                    continue
+                for exit_ in self._map("exit.list")(uid):
+                    touid = str(exit_.get("touid", ""))
+                    if touid in areas and areas[touid] and areas[touid] != area:
+                        index.setdefault(touid, set()).add(area)
+            self._entrances = index
+        return self._entrances
+
+    def entrances(self, area: str) -> list[str]:
+        """Return the rooms of the area that have an exit from a room of another area."""
+        index = self._entrance_index()
+        return [uid for uid in self.rooms_in(area) if index.get(uid)]
+
+    def path_cost(self, start: str, target: str) -> float | None:
+        """Return the cost of the mapper path from start to target, or None."""
+        path: dict[str, Any] | None = self._map("path.get")(
+            start=start, target=target, portals=True, recalls=True
+        )
+        if not path:
+            return None
+        cost = path.get("cost")
+        return float(cost) if isinstance(cost, (int, float)) else None
 
     def owns_item(self, name: str) -> bool:
         """Return True when eq knows a portal item with exactly this name."""

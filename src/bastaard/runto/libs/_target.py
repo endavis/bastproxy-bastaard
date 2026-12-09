@@ -15,7 +15,7 @@ DEFAULT_TIER = 0  # assumed when GMCP gives no tier
 TIER_LEVELS = 10  # a tier counts as this many levels
 
 Action = Literal["walk", "here", "mud", "missing"]
-Via = Literal["rule", "portal", "note", "start", "lowest", "room", ""]
+Via = Literal["rule", "portal", "note", "start", "entrance", "lowest", "room", ""]
 
 
 class MapView(Protocol):
@@ -39,6 +39,17 @@ class MapView(Protocol):
 
     def portals(self) -> list[dict[str, Any]]:
         """Return the exits that leave from ``*``."""
+        ...
+
+    def entrances(self, area: str) -> list[str]:
+        """Return the uids of the area's rooms that have an exit from a room of another area.
+
+        Exits from ``*`` and ``**`` and unexplored exits (touid ``-1``) do not count.
+        """
+        ...
+
+    def path_cost(self, start: str, target: str) -> float | None:
+        """Return the cost of the mapper's path (portals and recalls allowed), or None."""
         ...
 
     def owns_item(self, name: str) -> bool:
@@ -167,6 +178,25 @@ def _note_room(view: MapView, rooms: list[str], keyword: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
+def _entrance_room(view: MapView, keyword: str, current: str | None) -> str | None:
+    """Return the entrance of the area the character can reach most cheaply, or None.
+
+    With no path to any entrance, or no known current room, the lowest entrance wins.
+    """
+    found = view.entrances(keyword)
+    if not found:
+        return None
+    if current is not None and view.room(current) is not None:
+        costed: list[tuple[float, tuple[int, int, str], str]] = []
+        for uid in found:
+            cost = view.path_cost(current, uid)
+            if cost is not None:
+                costed.append((float(cost), _sort_key(uid), uid))
+        if costed:
+            return min(costed)[2]
+    return lowest_room(found)
+
+
 def resolve_area(
     area: dict[str, Any],
     *,
@@ -177,6 +207,7 @@ def resolve_area(
     startrooms: dict[str, int],
     level: int,
     tier: int,
+    current: str | None = None,
 ) -> Plan:
     """Choose the room to walk to for an area; ``noportal`` only drops the portal landing."""
     keyword = str(area.get("uid", "")).lower()
@@ -197,6 +228,8 @@ def resolve_area(
         candidate, via = _note_room(view, rooms, keyword), "note"
     if candidate is None and keyword in startrooms:
         candidate, via = str(startrooms[keyword]), "start"
+    if candidate is None:
+        candidate, via = _entrance_room(view, keyword, current), "entrance"
     if candidate is None:
         candidate, via = lowest_room(rooms), "lowest"
     if candidate is None:
@@ -250,6 +283,7 @@ def resolve(
             startrooms=startrooms,
             level=level,
             tier=tier,
+            current=current,
         )
         if plan.action == "mud":
             return replace(plan, mud=mud)
