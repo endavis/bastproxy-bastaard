@@ -10,6 +10,7 @@ from bastproxy.plugins._baseplugin import BasePlugin
 from bastproxy.plugins.core.commands import AddArgument, AddCommand, AddParser, CommandResult
 
 from ..libs import (
+    Choice,
     area_keyword,
     choose_room,
     exact_rooms,
@@ -17,7 +18,6 @@ from ..libs import (
     kill_room,
     pick,
     same_name,
-    split_location,
 )
 
 MAPPER = "plugins.client.mapper"
@@ -30,7 +30,6 @@ API_STRIP = "plugins.core.colors:colorcode.strip"
 API_EXISTS = "libs.api:api.exists"
 
 PREFIX = "moblookup:"
-STATES_DONE = ("killed", "completed")
 
 
 class MoblookupPlugin(BasePlugin):
@@ -97,15 +96,19 @@ class MoblookupPlugin(BasePlugin):
     def _goto_mob(self, mob: str, area_text: str, room_name: str) -> CommandResult:
         """Choose a room for a mob and go there, or its area; report when nothing is found.
 
-        With a room name the candidates are the map rooms with that name. With only an area they
-        are all the map rooms of the area, and only the kill step applies: the most-killed room
-        among them, else the area itself.
+        An area text that names no area is the room name instead, replacing any given one. With
+        a room name the candidates are the map rooms with exactly that name. With only an area
+        they are all the map rooms of the area: one room is the room, else the kill step applies
+        (the most-killed room among them), else the area itself.
         """
         area_text = area_text.strip()
         room_name = room_name.strip()
-        if not area_text and not room_name:
-            return CommandResult(False, [f"{PREFIX} nothing to go to: give an area or a room name"])
         keyword = area_keyword(area_text, self._map("area.list")()) if area_text else None
+        if area_text and keyword is None:
+            room_name = area_text
+        room_name = self._plain(room_name)
+        if not keyword and not room_name:
+            return CommandResult(False, [f"{PREFIX} nothing to go to: give an area or a room name"])
         candidates: list[str] = []
         if room_name:
             found = (
@@ -116,11 +119,18 @@ class MoblookupPlugin(BasePlugin):
             candidates = exact_rooms(found, room_name)
             kills = self._kill_rooms(mob) if len(candidates) > 1 else []
             choice = choose_room(candidates, kills)
+            if choice.via == "first" and not keyword:
+                lines = [f"{PREFIX} several rooms are named '{room_name}', going nowhere:"]
+                lines.extend(self._room_text(uid) for uid in candidates)
+                return CommandResult(True, lines)
         else:
             if keyword:
                 candidates = [str(room["uid"]) for room in self._map("room.list")(area=keyword)]
-            kills = self._kill_rooms(mob) if candidates else []
-            choice = kill_room(candidates, kills)
+            if len(candidates) == 1:
+                choice = Choice(candidates[0], "only")
+            else:
+                kills = self._kill_rooms(mob) if candidates else []
+                choice = kill_room(candidates, kills)
         if choice.room is not None:
             success, lines = self._go(choice.room)
             return CommandResult(
@@ -131,9 +141,6 @@ class MoblookupPlugin(BasePlugin):
                 return CommandResult(True, [f"{PREFIX} you are already in the area {keyword}"])
             success, lines = self._go(keyword)
             return CommandResult(success, [f"{PREFIX} going to the area {keyword}", *lines])
-        if area_text:
-            success, lines = self._go(area_text)
-            return CommandResult(success, [f"{PREFIX} going to '{area_text}'", *lines])
         return CommandResult(
             False, [f"{PREFIX} nothing to go to: no room named '{room_name}' is in the map"]
         )
@@ -143,10 +150,19 @@ class MoblookupPlugin(BasePlugin):
         failure = self._missing(api_name, kind)
         if failure:
             return failure
-        try:
-            wanted = int(number) if number.strip() else None
-        except ValueError:
-            return CommandResult(False, [f"{PREFIX} '{number}' is not a number"])
+        wanted: int | None = None
+        if number.strip():
+            try:
+                wanted = int(number)
+            except ValueError:
+                try:
+                    value = float(number)
+                except ValueError:
+                    wanted = None  # not a number: the last mob, as in the original
+                else:
+                    if not value.is_integer():  # also inf and nan
+                        return CommandResult(False, [f"{PREFIX} '{number}' is not a whole number"])
+                    wanted = int(value)
         mobs: list[dict[str, Any]] = list(self.api(api_name)())
         if not mobs:
             return CommandResult(True, [f"{PREFIX} you are not on a {kind}: no mobs left"])
@@ -157,8 +173,7 @@ class MoblookupPlugin(BasePlugin):
         name = self._plain(mob.get("nocolorname") or mob.get("name"))
         location = self._plain(mob.get("location"))
         dead = " (dead)" if mob.get("mobdead") else ""
-        area, room = split_location(location, self._map("area.list")())
-        result = self._goto_mob(name, area, room)
+        result = self._goto_mob(name, location, "")
         header = f"{PREFIX} {kind} mob {index} of {len(mobs)}: {name}{dead} - {location}"
         return CommandResult(result.success, [header, *list(result.message)])
 
@@ -232,12 +247,7 @@ class MoblookupPlugin(BasePlugin):
         target: dict[str, Any] = dict(self.api(API_QUEST)())
         if not target:
             return CommandResult(True, [f"{PREFIX} no quest"])
-        state = str(target.get("state") or "")
         mob = str(target.get("mob") or "")
-        if state in STATES_DONE:
-            return CommandResult(True, [f"{PREFIX} the quest is {state}: {mob or 'no target'}"])
-        if not mob:
-            return CommandResult(False, [f"{PREFIX} the quest has no target mob yet"])
         result = self._goto_mob(mob, str(target.get("area") or ""), str(target.get("room") or ""))
         where = f"{target.get('room') or ''}, {target.get('area') or ''}"
         header = f"{PREFIX} quest target {mob} - {where}"

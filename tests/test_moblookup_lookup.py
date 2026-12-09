@@ -11,7 +11,6 @@ from bastaard.moblookup.libs import (
     kill_room,
     pick,
     same_name,
-    split_location,
 )
 
 AREAS = [
@@ -32,25 +31,37 @@ def test_area_keyword_prefers_the_exact_name() -> None:
     """An exact area name wins over a keyword that is another area's uid."""
     areas = [{"uid": "a", "name": "keep"}, {"uid": "keep", "name": "Old Keep"}]
     assert area_keyword("Keep", areas) == "a"
+    assert area_keyword("old keep", areas) == "keep"
     assert area_keyword("ember keep", AREAS) == "ember"
     assert area_keyword("MOSSWOOD", AREAS) == "mosswood"
     assert area_keyword("nowhere", AREAS) is None
     assert area_keyword("  ", AREAS) is None
 
 
-def test_split_location_area_or_room_name() -> None:
-    """A location that names an area is an area; other text is a room name."""
-    assert split_location("The Mossy Wood", AREAS) == ("mosswood", "")
-    assert split_location(" A Quiet Glade ", AREAS) == ("", "A Quiet Glade")
+def test_area_keyword_substring_of_the_keyword() -> None:
+    """Text inside a keyword matches it; the first area in list order wins."""
+    assert area_keyword("moss", AREAS) == "mosswood"
+    assert area_keyword(" WOOD ", AREAS) == "mosswood"
+    # both keywords contain the text: the list order decides
+    areas = [{"uid": "ember_keep", "name": "A"}, {"uid": "keep", "name": "B"}]
+    assert area_keyword("keep", areas) == "ember_keep"
 
 
-def test_exact_rooms_filters_substrings_and_orders_numbers() -> None:
-    """Only exact names count, lowest number first, with a text uid last."""
+def test_area_keyword_name_beats_keyword_substring() -> None:
+    """An exact area name wins even when another area's keyword contains the text."""
+    areas = [{"uid": "mosswood", "name": "A"}, {"uid": "x", "name": "moss"}]
+    assert area_keyword("moss", areas) == "x"
+
+
+def test_exact_rooms_is_case_sensitive_exact_and_ordered() -> None:
+    """Only the identical name counts, lowest number first, with a text uid last."""
     rooms = [
         {"uid": "100", "name": "Glade"},
         {"uid": "20", "name": "glade "},
+        {"uid": "25", "name": "Glade "},
         {"uid": "30", "name": "Glade Edge"},
-        {"uid": "x", "name": "GLADE"},
+        {"uid": "35", "name": "glade"},
+        {"uid": "x", "name": "Glade"},
         {"uid": "20", "name": "Glade"},
     ]
     assert exact_rooms(rooms, "Glade") == ["20", "100", "x"]

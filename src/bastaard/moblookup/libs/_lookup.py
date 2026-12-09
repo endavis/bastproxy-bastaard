@@ -20,7 +20,8 @@ def same_name(first: object, second: object) -> bool:
 def area_keyword(text: str, areas: Iterable[dict[str, Any]]) -> str | None:
     """Return the keyword (uid) of the area that ``text`` names, or None.
 
-    An exact area name wins over a keyword, as in the original.
+    As in the original: an exact area name first (case ignored), then the first area, in list
+    order, whose keyword contains the text.
     """
     wanted = _norm(text)
     if not wanted:
@@ -30,22 +31,9 @@ def area_keyword(text: str, areas: Iterable[dict[str, Any]]) -> str | None:
         if _norm(area.get("name")) == wanted:
             return str(area["uid"])
     for area in listed:
-        if _norm(area.get("uid")) == wanted:
+        if wanted in _norm(area.get("uid")):
             return str(area["uid"])
     return None
-
-
-def split_location(location: str, areas: Iterable[dict[str, Any]]) -> tuple[str, str]:
-    """Return ``(area keyword, room name)`` for a campaign or global quest location.
-
-    A location that names an area is an area and has no room name; any other text is a room
-    name with no area.
-    """
-    text = location.strip()
-    keyword = area_keyword(text, areas)
-    if keyword is not None:
-        return keyword, ""
-    return "", text
 
 
 def _uid_order(uid: str) -> tuple[int, int, str]:
@@ -56,9 +44,10 @@ def _uid_order(uid: str) -> tuple[int, int, str]:
 def exact_rooms(rooms: Iterable[dict[str, Any]], name: str) -> list[str]:
     """Return the uids, lowest first, of the rooms named exactly ``name``.
 
-    The mapper's name match is a substring, so every hit is checked here.
+    The mapper's name match is a substring, so every hit is checked here. The match is
+    case-sensitive and does not trim the map room's name, as in the original.
     """
-    found = {str(room["uid"]) for room in rooms if same_name(room.get("name"), name)}
+    found = {str(room["uid"]) for room in rooms if str(room.get("name")) == name}
     return sorted(found, key=_uid_order)
 
 

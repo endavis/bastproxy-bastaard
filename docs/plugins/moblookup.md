@@ -43,31 +43,40 @@ needs one that is not loaded says which API is missing.
 
 Put a name with spaces in quotes: `goto 'a moss gnarl' 'The Mossy Wood' 'A Quiet Glade'`.
 
-For `cp` and `gq`, `n` counts from 1. A number past the end is the last mob; `0` or less is an
-error. A dead campaign mob is marked `(dead)`. A location that names an area is an area; any
-other location is taken as a room name, searched in every area, and is never sent to runto as
-text. `qu` says `no quest` with none, reports a killed or completed quest and does not move, and
-goes only for an active one.
+For `cp` and `gq`, `n` counts from 1. A number past the end is the last mob, and so is text that
+is not a number. `0` or less, and a number that is not whole such as `2.5`, is an error. A dead
+campaign mob is marked `(dead)`. The location of the mob goes through the same rules as `goto`
+with that location as the area: a location that is no area is taken as a room name. `qu` says
+`no quest` with none, and otherwise goes to the target's area and room whatever the state of the
+quest (killed and completed included).
 
 ## How a room is chosen
 
-The mob's room name is matched exactly (case and outer spaces ignored) among the map rooms of the
-area, or of every area when there is no area. Then the first step that gives a room wins:
+The area text is looked up first. An exact area name (case ignored) wins; otherwise the first
+area, in the mapper's area list order, whose keyword contains the text (case ignored). Text that
+matches no area is the room name instead, replacing any room name given, and there is no area.
+Runto never gets that text as an area.
+
+The room name has its colour codes taken off, and is matched exactly and case-sensitively among
+the map rooms of the area, or of every area when there is no area. Then the first step that gives
+a room wins:
 
 1. Exactly one map room has the name: that room.
 2. Otherwise the room where you killed the mob most (from the stat database) that is one of the
    map rooms.
-3. Otherwise, when a room name was given, the lowest-numbered map room with the name.
+3. Otherwise, with an area, the lowest-numbered map room with the name. With no area nothing
+   moves: the matching rooms are listed, lowest number first, each with its number, name and
+   area.
 4. Otherwise, an area: if you are already in it, you are told and nothing moves; if not, runto
-   goes to the area. An area the map does not know is passed to runto as typed.
+   goes to the area.
 
-With an area and no room name, the candidates are all the map rooms of the area, and only the
-kill step applies: the room where you killed the mob most that is one of them wins. Otherwise
-runto goes to the area as in step 4 (steps 1 and 3 do not apply).
+With an area and no room name, the candidates are all the map rooms of the area. An area with
+exactly one map room goes to that room. With several, only the kill step applies: the room where
+you killed the mob most that is one of them wins; otherwise runto goes to the area as in step 4.
 
-With no area and no room, or a room name the map lacks and no area, you are told there is nothing
-to go to. The move itself is runto's `go` API, so its rules for portals, notes, start rooms and
-the Vidblain hole apply, as does its `runto <area>` fallback to the MUD.
+With no room named in the map and no area, you are told there is nothing to go to. The move
+itself is runto's `go` API, so its rules for portals, notes, start rooms and the Vidblain hole
+apply, as does its `runto <area>` fallback to the MUD.
 
 ## I want to ...
 
@@ -108,6 +117,17 @@ The `cpm`, `gqm` and `qum` aliases are not created for you. Add them with the al
 #bp.client.aliases.add gqm #bp.bastaard.moblookup.gq %*
 #bp.client.aliases.add qum #bp.bastaard.moblookup.qu
 ```
+
+## Differences from the original
+
+- No automatic quest walk: nothing moves on its own.
+- Moves go through runto, including its speedwalk fallback.
+- Data comes through APIs (the mapper's area list, statdb, the cp, gq and quest plugins), not
+  the original's databases.
+- The `cpm`, `gqm` and `qum` aliases are not created.
+- `find` and `efind` differ until statdb has an API for what the original reads.
+- A message replaces the original's Lua error for a `0`, negative or empty-list index of `cp`
+  or `gq`, a fractional one, and for missing quest data.
 
 ## Design notes
 

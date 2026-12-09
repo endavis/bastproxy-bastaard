@@ -291,10 +291,94 @@ def test_goto_already_in_the_area_does_not_move(env: Env) -> None:
     assert "already in the area" in text(result)
 
 
-def test_goto_unmapped_area_goes_to_runto_with_the_text(env: Env) -> None:
-    """An explicit area the map lacks is passed to runto as typed."""
-    env.run(env.plugin._command_goto, mob="a gnarl", area="Far Hills", room="")
-    assert env.fake.go_calls == ["Far Hills"]
+def test_goto_area_exact_name(env: Env) -> None:
+    """An area given by its exact name, case ignored, is that area."""
+    env.run(env.plugin._command_goto, mob="a gnarl", area="the mossy wood", room="")
+    assert env.fake.go_calls == ["mosswood"]
+
+
+def test_goto_area_keyword_substring(env: Env) -> None:
+    """Text inside an area keyword names that area."""
+    env.run(env.plugin._command_goto, mob="a gnarl", area="moss", room="")
+    assert env.fake.go_calls == ["mosswood"]
+
+
+def test_goto_area_keyword_substring_takes_the_first_area(env: Env) -> None:
+    """Two keywords contain the text: the first in the area list wins."""
+    env.fake.areas = [{"uid": "ember", "name": "Ember Keep"}, {"uid": "member", "name": "M"}]
+    env.fake.current = None
+    env.run(env.plugin._command_goto, mob="a gnarl", area="mber", room="")
+    assert env.fake.go_calls == ["ember"]
+
+
+def test_goto_unknown_area_becomes_the_room_name(env: Env) -> None:
+    """An area text that names no area is the room name; runto never gets the text."""
+    env.fake.kills = [{"name": "a gnarl", "room_id": 21, "kills": 3}]
+    result = env.run(env.plugin._command_goto, mob="a gnarl", area="The Hall", room="")
+    assert result.success
+    assert env.fake.go_calls == ["20"]
+    assert "The Hall" not in env.fake.go_calls
+
+
+def test_goto_unknown_area_not_a_room_goes_nowhere(env: Env) -> None:
+    """An unknown area that is no room either has nothing to go to, and runto is not asked."""
+    result = env.run(env.plugin._command_goto, mob="a gnarl", area="Far Hills", room="")
+    assert not result.success
+    assert "Far Hills" in text(result)
+    assert env.fake.go_calls == []
+
+
+def test_goto_unknown_area_replaces_a_given_room_name(env: Env) -> None:
+    """The unknown area text replaces the room name that came with it."""
+    env.run(env.plugin._command_goto, mob="a gnarl", area="The Hall", room="Elsewhere")
+    assert env.fake.go_calls == ["20"]
+
+
+def test_goto_several_rooms_without_kills_or_area_lists_them(env: Env) -> None:
+    """Several rooms, no kill match and no area: nothing moves and the rooms are listed."""
+    result = env.run(env.plugin._command_goto, mob="a gnarl", area="", room="A Quiet Glade")
+    assert result.success
+    assert env.fake.go_calls == []
+    out = text(result)
+    assert "room 10 (A Quiet Glade, The Mossy Wood)" in out
+    assert "room 11 (A Quiet Glade, The Mossy Wood)" in out
+    assert "room 21 (A Quiet Glade, Ember Keep)" in out
+    assert out.index("room 10") < out.index("room 11") < out.index("room 21")
+
+
+def test_goto_several_rooms_with_an_area_still_takes_the_lowest(env: Env) -> None:
+    """With an area the lowest uid is kept, as before."""
+    env.run(env.plugin._command_goto, mob="a gnarl", area="ember", room="A Quiet Glade")
+    env.run(env.plugin._command_goto, mob="a gnarl", area="mosswood", room="A Quiet Glade")
+    assert env.fake.go_calls == ["21", "10"]
+
+
+def test_goto_area_with_one_room_goes_to_that_room(env: Env) -> None:
+    """An area with exactly one map room goes straight to the room."""
+    env.fake.areas.append({"uid": "lone", "name": "Lonely Isle"})
+    env.fake.rooms["300"] = {"name": "The Only Room", "area": "lone"}
+    result = env.run(env.plugin._command_goto, mob="a gnarl", area="Lonely Isle", room="")
+    assert env.fake.go_calls == ["300"]
+    assert "room 300 (The Only Room, Lonely Isle)" in text(result)
+
+
+def test_goto_room_name_is_case_sensitive(env: Env) -> None:
+    """A room name typed in another case does not match."""
+    result = env.run(env.plugin._command_goto, mob="a gnarl", area="", room="the hall")
+    assert not result.success
+    assert env.fake.go_calls == []
+
+
+def test_goto_room_colour_codes_are_stripped(env: Env) -> None:
+    """Colour codes are taken off the typed room, also one from an unknown area."""
+
+    def strip(text_: object) -> str:
+        return str(text_).replace("{c}", "").strip()
+
+    env.plugin._plain = strip  # type: ignore[method-assign, assignment]
+    env.run(env.plugin._command_goto, mob="a gnarl", area="ember", room="{c}The Hall")
+    env.run(env.plugin._command_goto, mob="a gnarl", area="{c}The Hall", room="")
+    assert env.fake.go_calls == ["20", "20"]
 
 
 def test_goto_nothing_given(env: Env) -> None:
@@ -370,14 +454,38 @@ def test_cp_clamps_a_high_number(env: Env) -> None:
     assert "mob 3 of 3" in text(result)
 
 
-def test_cp_zero_and_text_are_errors(env: Env) -> None:
-    """Zero and a non-number are errors and nothing moves."""
+def test_cp_zero_is_an_error(env: Env) -> None:
+    """Zero is an error and nothing moves."""
     env.fake.cp = _mobs()
     zero = env.run(env.plugin._command_cp, number="0")
-    word = env.run(env.plugin._command_cp, number="x")
     assert not zero.success
-    assert not word.success
     assert env.fake.go_calls == []
+
+
+def test_cp_non_numeric_goes_to_the_last(env: Env) -> None:
+    """A number that is no number is the last mob, like an empty one."""
+    env.fake.cp = _mobs()
+    result = env.run(env.plugin._command_cp, number="x")
+    assert result.success
+    assert "mob 3 of 3" in text(result)
+    assert env.fake.go_calls == ["20"]
+
+
+def test_cp_fractional_number_is_an_error(env: Env) -> None:
+    """A numeric but not whole number is an error (the original crashes) and nothing moves."""
+    env.fake.cp = _mobs()
+    result = env.run(env.plugin._command_cp, number="2.5")
+    assert not result.success
+    assert "2.5" in text(result)
+    assert env.fake.go_calls == []
+
+
+def test_cp_unknown_area_location_is_the_room_name(env: Env) -> None:
+    """A campaign location that names no area is a room name."""
+    env.fake.cp = [{"name": "a moss gnarl", "location": "The Hall", "mobdead": False}]
+    env.run(env.plugin._command_cp, number="")
+    assert env.fake.go_calls == ["20"]
+    assert "The Hall" not in env.fake.go_calls
 
 
 def test_cp_not_on_one(env: Env) -> None:
@@ -398,9 +506,18 @@ def test_cp_api_missing(env: Env) -> None:
 def test_gq_picks_a_mob(env: Env) -> None:
     """gq works like cp on its own list."""
     env.fake.gq = [{"name": "a moss gnarl", "location": "A Quiet Glade", "num": 2}]
+    env.fake.kills = [{"name": "a moss gnarl", "room_id": 10, "kills": 3}]
     result = env.run(env.plugin._command_gq, number="1")
     assert env.fake.go_calls == ["10"]
     assert "global quest mob 1 of 1" in text(result)
+
+
+def test_gq_unknown_area_location_is_the_room_name(env: Env) -> None:
+    """A global quest location that names no area is a room name."""
+    env.fake.gq = [{"name": "an ember imp", "location": "The Hall", "num": 1}]
+    env.run(env.plugin._command_gq, number="")
+    assert env.fake.go_calls == ["20"]
+    assert "The Hall" not in env.fake.go_calls
 
 
 def test_gq_none_and_missing(env: Env) -> None:
@@ -420,11 +537,26 @@ def test_qu_no_quest(env: Env) -> None:
 
 
 @pytest.mark.parametrize("state", ["killed", "completed"])
-def test_qu_done_does_not_move(env: Env, state: str) -> None:
-    """A killed or completed quest is reported and nothing moves."""
+def test_qu_done_goes_anyway(env: Env, state: str) -> None:
+    """A killed or completed quest still goes to its target."""
     env.fake.quest = {"state": state, "mob": "a moss gnarl", "area": "ember", "room": "The Hall"}
+    env.run(env.plugin._command_qu)
+    assert env.fake.go_calls == ["20"]
+
+
+def test_qu_unknown_area_is_the_room_name(env: Env) -> None:
+    """A quest area string that is no known area is the room name."""
+    env.fake.quest = {"state": "active", "mob": "an imp", "area": "The Hall", "room": ""}
+    env.run(env.plugin._command_qu)
+    assert env.fake.go_calls == ["20"]
+    assert "The Hall" not in env.fake.go_calls
+
+
+def test_qu_mob_without_area_and_room_has_nothing_to_go_to(env: Env) -> None:
+    """A target with a mob but no area and no room says there is nothing to go to."""
+    env.fake.quest = {"state": "active", "mob": "an imp", "area": "", "room": ""}
     result = env.run(env.plugin._command_qu)
-    assert state in text(result)
+    assert "nothing to go to" in text(result)
     assert env.fake.go_calls == []
 
 

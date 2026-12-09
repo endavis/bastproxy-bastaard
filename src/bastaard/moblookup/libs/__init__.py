@@ -10,7 +10,6 @@ from ._lookup import (
     kill_room,
     pick,
     same_name,
-    split_location,
 )
 
 __all__ = [
@@ -23,5 +22,4 @@ __all__ = [
     "kill_room",
     "pick",
     "same_name",
-    "split_location",
 ]
