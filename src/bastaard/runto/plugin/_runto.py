@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from bastproxy.libs.logger import log_to
@@ -54,6 +55,15 @@ EVENT_WALK_FAILED = "ev_plugins.client.mapper_walk_failed"
 EVENT_DISCONNECT = "ev_libs.net.mud_muddisconnect"
 
 
+@dataclass(frozen=True)
+class _Trip:
+    """A trip that waits for the Vidblain hole: where to, with portals or not, how."""
+
+    target: str
+    portals: bool
+    whole: bool
+
+
 class _ApiMap(MapView):
     """The map and the character, read through the plugin's API."""
 
@@ -104,12 +114,12 @@ class _ApiMap(MapView):
 
 
 class RuntoPlugin(BasePlugin):
-    """Walk to an area or a room; the rules and start rooms are settings."""
+    """Go or walk to an area or a room; the rules and start rooms are settings."""
 
     @RegisterPluginHook("__init__")
     def _phook_init_plugin(self) -> None:
         """Start with no first trip through the Vidblain hole pending."""
-        self._pending: tuple[str, bool] | None = None
+        self._pending: _Trip | None = None
 
     @RegisterPluginHook("after_load")
     def _phook_initialize(self) -> None:
@@ -183,8 +193,13 @@ class RuntoPlugin(BasePlugin):
 
     # going
 
-    def _go(self, arg: str, noportal: bool) -> CommandResult:
-        """Choose and start the walk for a runto or gr argument."""
+    def _start(self, target: str, portals: bool, whole: bool) -> bool:
+        """Start the trip, sending the whole path (goto) or walking it (walk)."""
+        name = "goto.start" if whole else "walk.start"
+        return bool(self._map(name)(target, portals=portals, recalls=True))
+
+    def _go(self, arg: str, noportal: bool, whole: bool) -> CommandResult:
+        """Choose and start the trip for a goto, walk or runto argument."""
         try:
             rules = parse_rules(self._setting(SETTING_RULES))
             startrooms = parse_startrooms(self._setting(SETTING_STARTROOMS))
@@ -202,9 +217,9 @@ class RuntoPlugin(BasePlugin):
             tier=int_or(self._gmcp(GMCP_TIER), DEFAULT_TIER),
         )
         log_to(self.plugin_id, logging.DEBUG, "runto %r: %s", arg, plan)
-        return self._act(plan, arg, current)
+        return self._act(plan, arg, current, whole)
 
-    def _act(self, plan: Plan, arg: str, current: str | None) -> CommandResult:
+    def _act(self, plan: Plan, arg: str, current: str | None, whole: bool) -> CommandResult:
         """Carry out a plan."""
         if plan.action == "mud":
             self._send_to_mud(plan.mud)
@@ -215,35 +230,50 @@ class RuntoPlugin(BasePlugin):
             return CommandResult(True, [f"runto: already in room {plan.target}"])
         target = plan.target
         if needs_hole(plan.area, self._area_of(current), self._hole_known()):
-            self._pending = (target, plan.portals)
+            self._pending = _Trip(target, plan.portals, whole)
             if current == HOLE_ROOM:
                 self._send_to_mud(HOLE_COMMAND)
                 return CommandResult(True, [f"runto: entering the hole on the way to {target}"])
-            if self._map("walk.start")(HOLE_ROOM, portals=plan.portals, recalls=True):
+            # only a walk raises mapper_walk_done, which is how the trip learns it is at the hole
+            if self._start(HOLE_ROOM, plan.portals, whole=False):
                 return CommandResult(True, [f"runto: walking to the hole, then to {target}"])
             self._pending = None
             return CommandResult(False, ["runto: the current room is not known"])
-        if self._map("walk.start")(target, portals=plan.portals, recalls=True):
-            return CommandResult(True, [f"runto: walking to room {target}"])
+        if self._start(target, plan.portals, whole):
+            verb = "going" if whole else "walking"
+            return CommandResult(True, [f"runto: {verb} to room {target}"])
         return CommandResult(False, ["runto: the current room is not known"])
 
     # commands
 
+    def _run(self, whole: bool) -> CommandResult:
+        """Run goto, walk or runto with the arguments of the running command."""
+        args = self._args()
+        return self._go(" ".join(args.get("target") or []), bool(args.get("noportal")), whole)
+
     @AddCommand()
-    @AddParser(description="walk to an area or a room, or send runto to the mud")
+    @AddParser(description="send the whole path to an area or a room, or send runto to the mud")
+    @AddArgument("target", help="an area keyword or name, or a room number", nargs="+")
+    @AddArgument("-n", "--noportal", help="do not use portals", action="store_true")
+    def _command_goto(self) -> CommandResult:
+        """Go to an area by the rules or a room by number, sending the whole path at once."""
+        return self._run(whole=True)
+
+    @AddCommand()
+    @AddParser(description="walk to an area or a room step by step, or send runto to the mud")
+    @AddArgument("target", help="an area keyword or name, or a room number", nargs="+")
+    @AddArgument("-n", "--noportal", help="do not use portals", action="store_true")
+    def _command_walk(self) -> CommandResult:
+        """Walk to an area by the rules or a room by number, one step at a time."""
+        return self._run(whole=False)
+
+    @AddCommand()
+    @AddParser(description="the same as goto")
     @AddArgument("target", help="an area keyword or name, or a room number", nargs="+")
     @AddArgument("-n", "--noportal", help="do not use portals", action="store_true")
     def _command_runto(self) -> CommandResult:
-        """Walk to an area by the rules, a room by number, or send runto to the mud."""
-        args = self._args()
-        return self._go(" ".join(args.get("target") or []), bool(args.get("noportal")))
-
-    @AddCommand()
-    @AddParser(description="walk to a room by number")
-    @AddArgument("uid", help="the room number")
-    def _command_gr(self) -> CommandResult:
-        """Walk to a room by number, applying the rule of its area."""
-        return self._go(str(self._args().get("uid", "")), False)
+        """Do what goto does; kept under the old name."""
+        return self._run(whole=True)
 
     @AddCommand()
     @AddParser(description="make the current room the start room of its area")
@@ -292,10 +322,9 @@ class RuntoPlugin(BasePlugin):
         ):
             self._map("exit.add")(HOLE_ROOM, HOLE_COMMAND, uid, 1, None)
         pending, self._pending = self._pending, None
-        if pending is not None:
-            target, portals = pending
-            if not self._map("walk.start")(target, portals=portals, recalls=True):
-                self._client(f"runto: could not start the walk to {target}")
+        if pending is not None and not self._start(pending.target, pending.portals, pending.whole):
+            verb = "trip" if pending.whole else "walk"
+            self._client(f"runto: could not start the {verb} to {pending.target}")
 
     @RegisterToEvent(event_name=EVENT_WALK_DONE)
     def _eventcb_walk_done(self) -> None:
