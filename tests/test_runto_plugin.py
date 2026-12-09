@@ -894,3 +894,63 @@ def test_runto_vidblain_is_never_sent(env: Env) -> None:
         arrive(env, "30", HOLE)
     assert env.mud
     assert "runto vidblain" not in env.mud
+
+
+# the go API
+
+
+def test_go_api_area_goes_with_the_whole_path(env: Env) -> None:
+    """go(<area>) sends the whole path and returns success with the lines."""
+    success, lines = env.plugin._api_go("aylor")
+    assert success
+    assert "going to room 9" in lines[0]
+    assert env.fake.gotos == [("9", True, True)]
+    assert env.fake.walks == []
+
+
+def test_go_api_room(env: Env) -> None:
+    """go(<room>) goes to the room through the rule of its area."""
+    success, _lines = env.plugin._api_go("150")
+    assert success
+    assert env.fake.gotos == [("112", True, True)]
+
+
+def test_go_api_whole_false_walks(env: Env) -> None:
+    """whole=False walks step by step."""
+    success, lines = env.plugin._api_go("aylor", whole=False)
+    assert success
+    assert "walking to room 9" in lines[0]
+    assert env.fake.walks == [("9", True, True)]
+    assert env.fake.gotos == []
+
+
+def test_go_api_noportal(env: Env) -> None:
+    """noportal drops the portal landing room, as -n does."""
+    env.fake.exits = {"*": [{"touid": "10"}]}
+    env.plugin._api_go("aylor", noportal=True)
+    assert env.fake.gotos == [("9", True, True)]
+
+
+def test_go_api_unknown_text_goes_to_the_mud(env: Env) -> None:
+    """Unknown text is sent as `runto <text>` and reported as success."""
+    success, lines = env.plugin._api_go("xyz")
+    assert success
+    assert env.mud == ["runto xyz"]
+    assert "sent 'runto xyz'" in lines[0]
+    assert env.fake.gotos == []
+
+
+def test_go_api_unknown_current_room(env: Env) -> None:
+    """goto.start failing gives False and the failure line."""
+    env.fake.goto_result = False
+    success, lines = env.plugin._api_go("aylor")
+    assert not success
+    assert lines == ["runto: the current room is not known"]
+
+
+def test_go_api_returns_a_list_for_a_str_message(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A command result with one str line becomes a one-item list."""
+    from bastproxy.plugins.core.commands import CommandResult
+
+    monkeypatch.setattr(env.plugin, "_go", lambda *_a: CommandResult(True, "one line"))
+    assert env.plugin._api_go("x") == (True, ["one line"])

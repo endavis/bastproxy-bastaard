@@ -235,6 +235,12 @@ A waiting trip is forgotten on a disconnect, when a mapper walk fails, or when y
 trip. The plugin never writes the hole exit to the map: like the MUSHclient plugin it only enters
 the hole, and the route does not need the exit stored.
 
+## APIs
+
+| API | What it does |
+| :--- | :--- |
+| `plugins.bastaard.runto:go(target, whole=True, noportal=False)` | Do what `goto` (or `walk` with `whole=False`) does for an area keyword or name, or a room number: the same rules, Vidblain hole and `runto <area>` fallback. It returns `(success, lines)`, the lines being what the command would show. Other plugins, such as moblookup, move through it. |
+
 ## Design notes
 
 - **One rule format.** The settings hold canonical JSON text, so what `set` shows can be pasted

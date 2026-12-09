@@ -21,6 +21,15 @@ Complete API documentation for bastproxy-bastaard, auto-generated from source co
       show_source: false
       members: false
 
+## Moblookup Plugin
+
+The pure name, area, room choice and kill-row helpers of `plugins.bastaard.moblookup`.
+
+::: bastaard.moblookup.libs
+    options:
+      show_root_heading: true
+      show_root_full_path: true
+
 ## Runto Plugin
 
 The pure rules, target choice and Vidblain helpers of `plugins.bastaard.runto`.

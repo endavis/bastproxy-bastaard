@@ -105,6 +105,7 @@ nav:
   - Usage:
       - Basics: usage/basics.md
   - Plugins:
+      - Moblookup: plugins/moblookup.md
       - Runto: plugins/runto.md
   - Development:
       - Coding Standards: development/coding-standards.md

@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
+from bastproxy.libs.api import AddAPI
 from bastproxy.libs.logger import log_to
 from bastproxy.libs.records import (
     NetworkData,
@@ -309,6 +310,25 @@ class RuntoPlugin(BasePlugin):
             verb = "going" if whole else "walking"
             return CommandResult(True, [f"runto: {verb} to room {target}"])
         return CommandResult(False, ["runto: the current room is not known"])
+
+    # API
+
+    @AddAPI(
+        "go",
+        description="go or walk to an area or room by runto's rules; returns success and lines",
+    )
+    def _api_go(
+        self, target: str, whole: bool = True, noportal: bool = False
+    ) -> tuple[bool, list[str]]:
+        """Go to ``target`` (an area keyword or name, or a room number) as ``goto`` does.
+
+        ``whole`` sends the whole path, otherwise the trip is walked step by step. This
+        function returns whether it worked and the lines the command would show.
+        """
+        result = self._go(str(target), bool(noportal), bool(whole))
+        message = result.message
+        lines = [message] if isinstance(message, str) else list(message)
+        return result.success, lines
 
     # commands
 
