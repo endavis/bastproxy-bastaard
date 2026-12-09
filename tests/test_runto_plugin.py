@@ -65,8 +65,6 @@ class FakeApi:
         self.goto_result = True
         self.paths: dict[str, dict[str, Any]] = {}
         self.path_calls: list[tuple[str, str, bool, bool]] = []
-        self.exit_adds: list[tuple[Any, ...]] = []
-        self.exit_removes: list[tuple[Any, ...]] = []
         self.eq_present = True
         self.items: list[dict[str, Any]] = []
         self.serials: set[int] = set()
@@ -90,8 +88,6 @@ class FakeApi:
             f"{MAPPER}:room.note.get": lambda uid: None,
             f"{MAPPER}:room.current.get": lambda: self.current,
             f"{MAPPER}:exit.list": lambda uid: self.exits.get(uid, []),
-            f"{MAPPER}:exit.add": self._exit_add,
-            f"{MAPPER}:exit.remove": lambda *a: self.exit_removes.append(a),
             f"{MAPPER}:walk.start": self._walk_start,
             f"{MAPPER}:goto.start": self._goto_start,
             f"{MAPPER}:path.get": self._path_get,
@@ -135,10 +131,6 @@ class FakeApi:
 
     def _room_list(self, area: str | None = None) -> list[dict[str, Any]]:
         return [{"uid": u} for u, a in self.rooms.items() if a == area]
-
-    def _exit_add(self, *args: object) -> bool:
-        self.exit_adds.append(args)
-        return True
 
     def _walk_start(self, target: str, portals: bool = True, recalls: bool = True) -> bool:
         self.walks.append((target, portals, recalls))
@@ -444,24 +436,21 @@ def hole_exit(touid: str) -> dict[str, Any]:
 
 
 def test_known_hole_walks_normally(env: Env) -> None:
-    """With the hole known there is no trip and no exit added."""
+    """With the hole known and a portal path there is no trip."""
     env.fake.exits[HOLE] = [hole_exit("30")]
     env.fake.paths["40"] = portal_path("40")
     env.walk("sendhian")
     assert env.fake.walks == [("40", True, True)]
-    assert env.fake.exit_adds == []
 
 
 def test_unknown_hole_first_trip(env: Env) -> None:
-    """The first trip goes to the hole, goes in, learns the exit, then walks on."""
+    """The first trip goes to the hole, goes in, then walks on."""
     env.walk("sendhian")
     assert env.fake.gotos == [(HOLE, True, True)]
     env.event(env.plugin._eventcb_room_arrived, uid=HOLE, previous="5")
     assert env.mud == ["enter hole"]
     env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
-    assert env.fake.exit_adds == [(HOLE, "enter hole", "30", 1, None)]
     assert env.fake.walks[-1] == ("40", True, True)
-    assert env.fake.exit_removes == []
     env.event(env.plugin._eventcb_room_arrived, uid="40", previous="30")
     assert env.mud == ["enter hole"]
 
@@ -480,28 +469,6 @@ def test_trip_walk_failure_reported(env: Env) -> None:
     assert not env.runto("sendhian").success
     env.event(env.plugin._eventcb_room_arrived, uid=HOLE, previous="5")
     assert env.mud == []
-
-
-def test_portal_landing_is_not_recorded(env: Env) -> None:
-    """An arrival that is a portal landing is not taken for the hole."""
-    env.fake.exits["*"] = [{"touid": "30", "cost": 1, "requirement": None}]
-    env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
-    assert env.fake.exit_adds == []
-
-
-def test_known_exit_is_never_overwritten(env: Env) -> None:
-    """An owner's known exit is not passed to exit.add."""
-    env.fake.exits[HOLE] = [hole_exit("31")]
-    env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
-    assert env.fake.exit_adds == []
-    assert env.fake.exit_removes == []
-
-
-def test_unexplored_hole_exit_is_filled_in(env: Env) -> None:
-    """A hole exit that leads to -1 counts as unknown and gets filled in."""
-    env.fake.exits[HOLE] = [hole_exit("-1")]
-    env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
-    assert env.fake.exit_adds == [(HOLE, "enter hole", "30", 1, None)]
 
 
 def test_arrival_after_pending_start_failure_reports(env: Env) -> None:

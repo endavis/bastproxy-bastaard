@@ -32,7 +32,6 @@ from ..libs import (
     Plan,
     RuleError,
     canonical,
-    hole_touid,
     int_or,
     needs_hole,
     parse_rules,
@@ -40,7 +39,6 @@ from ..libs import (
     resolve,
     rules_problem,
     rules_text,
-    should_record,
     startrooms_problem,
     startrooms_text,
 )
@@ -195,10 +193,6 @@ class RuntoPlugin(BasePlugin):
         room = self._map("room.get")(uid)
         return str(room["area"]).lower() if room and room.get("area") else None
 
-    def _hole_known(self) -> bool:
-        """Return True when the Vidblain hole exit leads somewhere."""
-        return hole_touid(self._map("exit.list")(HOLE_ROOM)) is not None
-
     def _through_the_hole(self, current: str, target: str) -> bool:
         """Return True when the shortest path to target uses the hole, or there is no path."""
         path = self._map("path.get")(start=current, target=target, portals=True, recalls=True)
@@ -267,7 +261,7 @@ class RuntoPlugin(BasePlugin):
         # reaches the target by a portal is started as it is.
         if (
             current is not None
-            and needs_hole(plan.area, self._area_of(current), False)
+            and needs_hole(plan.area, self._area_of(current))
             and self._through_the_hole(current, target)
         ):
             return self._enter_hole(_Trip(target, whole), current)
@@ -348,28 +342,14 @@ class RuntoPlugin(BasePlugin):
 
     # entering Vidblain
 
-    def _landings(self) -> set[str]:
-        """Return the rooms portals and recalls lead to."""
-        return {
-            str(exit_.get("touid"))
-            for anywhere in ANYWHERE
-            for exit_ in self._map("exit.list")(anywhere)
-        }
-
     @RegisterToEvent(event_name=EVENT_ROOM_ARRIVED)
     def _eventcb_room_arrived(self) -> None:
-        """Learn where the hole leads, and go on with a trip that waited for Vidblain."""
+        """Move a trip on: send `enter hole` at the hole room, start it once in Vidblain."""
         record = self._record()
         uid = record.get("uid")
         if uid is None:
             return
         uid = str(uid)
-        previous = record.get("previous")
-        # the exit is mapper knowledge: a trip does not need it, since the landing room varies
-        if previous == HOLE_ROOM and should_record(
-            str(previous), uid, self._area_of(uid), self._hole_known(), self._landings()
-        ):
-            self._map("exit.add")(HOLE_ROOM, HOLE_COMMAND, uid, 1, None)
         if self._pending is None:
             return
         if self._pending.stage == STAGE_HOLE:

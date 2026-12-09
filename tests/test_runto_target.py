@@ -5,14 +5,11 @@ from typing import Any
 import pytest
 
 from bastaard.runto.libs import (
-    HOLE_COMMAND,
-    HOLE_ROOM,
     VIDBLAIN_AREAS,
     Clause,
     MapView,
     Plan,
     find_area,
-    hole_touid,
     int_or,
     lowest_room,
     needs_hole,
@@ -21,7 +18,6 @@ from bastaard.runto.libs import (
     resolve,
     resolve_area,
     resolve_room,
-    should_record,
 )
 
 AREAS = [
@@ -334,33 +330,11 @@ def test_owns_is_asked_once_per_item() -> None:
 # vidblain
 
 
-def test_hole_touid() -> None:
-    """Only an explored hole exit counts."""
-    assert hole_touid([{"dir": HOLE_COMMAND, "touid": "-1"}]) is None
-    assert hole_touid([{"dir": "n", "touid": "5"}]) is None
-    assert (
-        hole_touid([{"dir": HOLE_COMMAND, "touid": "-1"}, {"dir": HOLE_COMMAND, "touid": 7}]) == "7"
-    )
-    assert hole_touid([]) is None
-
-
 def test_needs_hole() -> None:
-    """A first trip is needed only into Vidblain's areas from outside, with the hole unknown."""
+    """The hole is needed only for a target in Vidblain's areas, from outside them."""
     assert "sendhian" in VIDBLAIN_AREAS
-    assert needs_hole("sendhian", "aylor", False)
-    assert needs_hole("sendhian", None, False)
-    assert not needs_hole("sendhian", "aylor", True)
-    assert not needs_hole("sendhian", "vidblain", False)
-    assert not needs_hole("aylor", "horath", False)
-    assert not needs_hole(None, "horath", False)
-
-
-def test_should_record() -> None:
-    """The arrival must come from the hole room into vidblain, not from a portal."""
-    assert should_record(HOLE_ROOM, "30", "vidblain", False, set())
-    assert not should_record("1", "30", "vidblain", False, set())
-    assert not should_record(None, "30", "vidblain", False, set())
-    assert not should_record(HOLE_ROOM, "30", "aylor", False, set())
-    assert not should_record(HOLE_ROOM, "30", None, False, set())
-    assert not should_record(HOLE_ROOM, "30", "vidblain", True, set())
-    assert not should_record(HOLE_ROOM, "30", "vidblain", False, {"30"})
+    assert needs_hole("sendhian", "aylor")
+    assert needs_hole("sendhian", None)
+    assert not needs_hole("sendhian", "vidblain")
+    assert not needs_hole("aylor", "horath")
+    assert not needs_hole(None, "horath")

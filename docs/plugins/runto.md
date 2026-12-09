@@ -224,9 +224,8 @@ Other arrivals on the way are ignored. `-n` changes none of the legs: every path
 Vidblain, and one that starts inside it, are not changed.
 
 A waiting trip is forgotten on a disconnect, when a mapper walk fails, or when you start another
-trip. The plugin stores the `enter hole` exit of room 11910 when you go through the hole, so the
-map knows it; it never removes or overwrites an exit that is already known, and fills in one that
-leads to `-1`.
+trip. The plugin never writes the hole exit to the map: like the MUSHclient plugin it only enters
+the hole, and the route does not need the exit stored.
 
 ## Design notes
 
