@@ -27,6 +27,8 @@ from ..libs import (
     PORTAL_ITYPE,
     SETTING_RULES,
     SETTING_STARTROOMS,
+    VIDBLAIN_AREAS,
+    VIDBLAIN_COMMAND,
     MapView,
     Plan,
     RuleError,
@@ -50,14 +52,13 @@ API_EQ_GET = "plugins.aardwolf.eq:item.get"
 GMCP_LEVEL = "char.status.level"
 GMCP_TIER = "char.base.tier"
 EVENT_ROOM_ARRIVED = "ev_plugins.client.mapper_room_arrived"
-EVENT_WALK_DONE = "ev_plugins.client.mapper_walk_done"
 EVENT_WALK_FAILED = "ev_plugins.client.mapper_walk_failed"
 EVENT_DISCONNECT = "ev_libs.net.mud_muddisconnect"
 
 
 @dataclass(frozen=True)
 class _Trip:
-    """A trip that waits for the Vidblain hole: where to, with portals or not, how."""
+    """A trip that waits for the character to land in Vidblain: where to, portals or not, how."""
 
     target: str
     portals: bool
@@ -118,7 +119,7 @@ class RuntoPlugin(BasePlugin):
 
     @RegisterPluginHook("__init__")
     def _phook_init_plugin(self) -> None:
-        """Start with no first trip through the Vidblain hole pending."""
+        """Start with no trip into Vidblain pending."""
         self._pending: _Trip | None = None
 
     @RegisterPluginHook("after_load")
@@ -191,6 +192,16 @@ class RuntoPlugin(BasePlugin):
         """Return True when the Vidblain hole exit leads somewhere."""
         return hole_touid(self._map("exit.list")(HOLE_ROOM)) is not None
 
+    def _through_the_hole(self, current: str, target: str, portals: bool) -> bool:
+        """Return True when the shortest path to target uses the hole, or there is no path."""
+        path = self._map("path.get")(start=current, target=target, portals=portals, recalls=True)
+        if path is None:
+            return True
+        return any(
+            str(step.get("fromuid")) == HOLE_ROOM and step.get("dir") == HOLE_COMMAND
+            for step in path.get("steps", [])
+        )
+
     # going
 
     def _start(self, target: str, portals: bool, whole: bool) -> bool:
@@ -229,18 +240,21 @@ class RuntoPlugin(BasePlugin):
         if plan.action == "here" or plan.target is None:
             return CommandResult(True, [f"runto: already in room {plan.target}"])
         target = plan.target
-        # a goto always splits at the hole, even a known one: where `enter hole` lands varies, so
-        # the path after it is planned from the landing room; a walk re-routes and just walks
-        if needs_hole(plan.area, self._area_of(current), self._hole_known() and not whole):
+        # into Vidblain from outside, the mapper's shortest path decides: through the hole (or no
+        # path at all) the MUD's own `runto vidblain` does the entering, and where it lands varies,
+        # so the rest is planned from the landing room (see the room-arrived handler); a path that
+        # reaches the target by a portal is started as it is
+        if (
+            current is not None
+            and needs_hole(plan.area, self._area_of(current), False)
+            and self._through_the_hole(current, target, plan.portals)
+        ):
             self._pending = _Trip(target, plan.portals, whole)
-            if current == HOLE_ROOM:
-                self._send_to_mud(HOLE_COMMAND)
-                return CommandResult(True, [f"runto: entering the hole on the way to {target}"])
-            # only a walk raises mapper_walk_done, which is how the trip learns it is at the hole
-            if self._start(HOLE_ROOM, plan.portals, whole=False):
-                return CommandResult(True, [f"runto: walking to the hole, then to {target}"])
-            self._pending = None
-            return CommandResult(False, ["runto: the current room is not known"])
+            self._send_to_mud(VIDBLAIN_COMMAND)
+            return CommandResult(
+                True, [f"runto: entering Vidblain with '{VIDBLAIN_COMMAND}', then on to {target}"]
+            )
+        self._pending = None
         if self._start(target, plan.portals, whole):
             verb = "going" if whole else "walking"
             return CommandResult(True, [f"runto: {verb} to room {target}"])
@@ -300,7 +314,7 @@ class RuntoPlugin(BasePlugin):
             return CommandResult(False, [f"setstart: {exc}"])
         return CommandResult(True, [f"Zone: {area} now has start room of {uid}"])
 
-    # the Vidblain hole
+    # entering Vidblain
 
     def _landings(self) -> set[str]:
         """Return the rooms portals and recalls lead to."""
@@ -312,27 +326,26 @@ class RuntoPlugin(BasePlugin):
 
     @RegisterToEvent(event_name=EVENT_ROOM_ARRIVED)
     def _eventcb_room_arrived(self) -> None:
-        """Learn where the hole leads, and go on with a walk that waited for it."""
+        """Learn where the hole leads, and go on with a trip that waited for Vidblain."""
         record = self._record()
         uid = record.get("uid")
-        previous = record.get("previous")
-        if uid is None or previous != HOLE_ROOM:
+        if uid is None:
             return
         uid = str(uid)
-        if should_record(
+        previous = record.get("previous")
+        # the exit is only mapper knowledge now: a trip no longer needs it, since it enters
+        # Vidblain with `runto vidblain`; it is learned when the owner goes through the hole
+        if previous == HOLE_ROOM and should_record(
             str(previous), uid, self._area_of(uid), self._hole_known(), self._landings()
         ):
             self._map("exit.add")(HOLE_ROOM, HOLE_COMMAND, uid, 1, None)
+        area = self._area_of(uid)
+        if self._pending is None or area is None or area not in VIDBLAIN_AREAS:
+            return
         pending, self._pending = self._pending, None
-        if pending is not None and not self._start(pending.target, pending.portals, pending.whole):
+        if not self._start(pending.target, pending.portals, pending.whole):
             verb = "trip" if pending.whole else "walk"
             self._client(f"runto: could not start the {verb} to {pending.target}")
-
-    @RegisterToEvent(event_name=EVENT_WALK_DONE)
-    def _eventcb_walk_done(self) -> None:
-        """The walk to the hole is over: go in."""
-        if self._pending is not None and str(self._record().get("target")) == HOLE_ROOM:
-            self._send_to_mud(HOLE_COMMAND)
 
     @RegisterToEvent(event_name=EVENT_WALK_FAILED)
     def _eventcb_walk_failed(self) -> None:

@@ -200,17 +200,26 @@ you have the heliodor shard and to 16805 otherwise:
 To let the walk use an item portal, record it once with `#bp.client.mapper.portal <serial>`. The
 walk then uses it whenever you still have the item.
 
-### get into Vidblain the first time
+### get into Vidblain
 
-Vidblain is reached through a hole in room 11910 that has no exit on the map until you have gone
-through it. The first `goto` or `walk` into `vidblain`, `sendhian`, `omentor`, `imperial` or `darklight`
-from outside walks to 11910 (always a walk, because only a walk tells the plugin it has arrived) and
-sends `enter hole`. The plugin watches where you arrive, stores the exit `enter hole` from 11910,
-and goes on to the real target the way you asked: `goto` sends the whole path, `walk` walks it. From then on the mapper paths
-through the stored exit. `goto` still splits the trip at the hole even when it is known, because where
-`enter hole` lands varies, so the path after it is planned from the room you arrive in; `walk` just
-walks. The plugin never removes or overwrites an exit that is already known, and
-fills in one that leads to `-1`.
+A `goto` or `walk` into `vidblain`, `sendhian`, `omentor`, `imperial` or `darklight` from outside
+asks the map for its shortest path first. When that path goes through the hole in room 11910 (the
+`enter hole` exit), or the map has no path at all, the plugin sends the MUD's own `runto vidblain`
+and nothing else. On the first room you arrive in that belongs to a Vidblain area it goes on from
+that room the way you asked: `goto` sends the whole path, `walk` walks it. `-n` is kept for both
+legs: portals off, recalls on.
+
+It does not walk to the hole and send `enter hole`, because the room the hole lands in varies, so
+the path after it can only be planned from the room you actually land in. When the shortest path
+reaches the target by a portal that leads into Vidblain, the normal `goto` or `walk` runs at once
+and `runto vidblain` is not used. A trip that does not enter Vidblain, and one that starts inside
+it, are not changed. If `goto` or `walk` cannot start from the landing room, you are told
+`runto: could not start the trip to <room>` (`walk` for a walk).
+
+A trip waiting for the landing is forgotten on a disconnect, when a mapper walk fails, or when you
+start another trip. The plugin still stores the `enter hole` exit of room 11910 when you go through
+the hole yourself, so the map knows it; it never removes or overwrites an exit that is already
+known, and fills in one that leads to `-1`.
 
 ## Design notes
 
