@@ -58,7 +58,6 @@ class Plan:
     target: str | None = None
     area: str | None = None
     via: Via = ""
-    portals: bool = True
     mud: str = ""
 
 
@@ -179,16 +178,15 @@ def resolve_area(
     level: int,
     tier: int,
 ) -> Plan:
-    """Choose the room to walk to for an area."""
+    """Choose the room to walk to for an area; ``noportal`` only drops the portal landing."""
     keyword = str(area.get("uid", "")).lower()
     clauses = rules.get(keyword, [])
     apply = (current_area or "") != keyword
     owns = _Owns(view)
-    portals = not noportal
     if apply:
         entry = area_entry(clauses, owns)
         if entry is not None:
-            return Plan("walk", entry, keyword, "rule", portals)
+            return Plan("walk", entry, keyword, "rule")
     rooms = view.rooms_in(keyword)
     candidate: str | None = None
     via: Via = ""
@@ -202,10 +200,10 @@ def resolve_area(
     if candidate is None:
         candidate, via = lowest_room(rooms), "lowest"
     if candidate is None:
-        return Plan("mud", None, keyword, "", portals)
+        return Plan("mud", None, keyword, "")
     if apply:
         candidate = apply_rule(clauses, candidate, owns)
-    return Plan("walk", candidate, keyword, via, portals)
+    return Plan("walk", candidate, keyword, via)
 
 
 def resolve_room(
@@ -257,9 +255,8 @@ def resolve(
             return replace(plan, mud=mud)
     elif text.isdigit():
         plan = resolve_room(text, view=view, current_area=current_area, rules=rules)
-        plan = replace(plan, portals=not noportal)
     else:
-        return Plan("mud", None, None, "", not noportal, mud)
+        return Plan("mud", None, None, "", mud)
     if plan.action == "walk" and plan.target == current:
         return replace(plan, action="here")
     return plan

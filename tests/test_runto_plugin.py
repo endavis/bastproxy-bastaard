@@ -61,8 +61,10 @@ class FakeApi:
         self.current: str | None = "5"
         self.walks: list[tuple[str, bool, bool]] = []
         self.walk_result = True
-        self.exit_adds: list[tuple[Any, ...]] = []
-        self.exit_removes: list[tuple[Any, ...]] = []
+        self.gotos: list[tuple[str, bool, bool]] = []
+        self.goto_result = True
+        self.paths: dict[str, dict[str, Any]] = {}
+        self.path_calls: list[tuple[str, str, bool, bool]] = []
         self.eq_present = True
         self.items: list[dict[str, Any]] = []
         self.serials: set[int] = set()
@@ -86,9 +88,9 @@ class FakeApi:
             f"{MAPPER}:room.note.get": lambda uid: None,
             f"{MAPPER}:room.current.get": lambda: self.current,
             f"{MAPPER}:exit.list": lambda uid: self.exits.get(uid, []),
-            f"{MAPPER}:exit.add": self._exit_add,
-            f"{MAPPER}:exit.remove": lambda *a: self.exit_removes.append(a),
             f"{MAPPER}:walk.start": self._walk_start,
+            f"{MAPPER}:goto.start": self._goto_start,
+            f"{MAPPER}:path.get": self._path_get,
             EQ_FIND: lambda n: [i for i in self.items if n in i["name"]],
             EQ_GET: lambda serial: {"serial": serial} if serial in self.serials else None,
         }
@@ -130,13 +132,19 @@ class FakeApi:
     def _room_list(self, area: str | None = None) -> list[dict[str, Any]]:
         return [{"uid": u} for u, a in self.rooms.items() if a == area]
 
-    def _exit_add(self, *args: object) -> bool:
-        self.exit_adds.append(args)
-        return True
-
     def _walk_start(self, target: str, portals: bool = True, recalls: bool = True) -> bool:
         self.walks.append((target, portals, recalls))
         return self.walk_result
+
+    def _path_get(
+        self, start: str, target: str, portals: bool = True, recalls: bool = True
+    ) -> dict[str, Any] | None:
+        self.path_calls.append((start, target, portals, recalls))
+        return self.paths.get(target)
+
+    def _goto_start(self, target: str, portals: bool = True, recalls: bool = True) -> bool:
+        self.gotos.append((target, portals, recalls))
+        return self.goto_result
 
 
 class Env:
@@ -150,17 +158,23 @@ class Env:
         self.mud = mud
         self.client = client
 
+    def _run(
+        self, command: Callable[[], "CommandResult"], words: tuple[str, ...], noportal: bool
+    ) -> "CommandResult":
+        self.fake.args = {"target": list(words), "noportal": noportal}
+        return command()
+
     def runto(self, *words: str, noportal: bool = False) -> "CommandResult":
         """Run the runto command."""
-        self.fake.args = {"target": list(words), "noportal": noportal}
-        result: CommandResult = self.plugin._command_runto()
-        return result
+        return self._run(self.plugin._command_runto, words, noportal)
 
-    def gr(self, uid: str) -> "CommandResult":
-        """Run the gr command."""
-        self.fake.args = {"uid": uid}
-        result: CommandResult = self.plugin._command_gr()
-        return result
+    def goto(self, *words: str, noportal: bool = False) -> "CommandResult":
+        """Run the goto command."""
+        return self._run(self.plugin._command_goto, words, noportal)
+
+    def walk(self, *words: str, noportal: bool = False) -> "CommandResult":
+        """Run the walk command."""
+        return self._run(self.plugin._command_walk, words, noportal)
 
     def event(self, callback: Callable[[], None], **record: object) -> None:
         """Call an event callback with a record."""
@@ -275,28 +289,28 @@ def test_after_load_adds_both_settings(env: Env) -> None:
         assert callable(kwargs["validator"])
 
 
-def test_runto_area_walks(env: Env) -> None:
-    """runto <area> walks to the chosen room with portals and recalls."""
-    result = env.runto("aylor")
+def test_walk_area_walks(env: Env) -> None:
+    """walk <area> walks to the chosen room with portals and recalls."""
+    result = env.walk("aylor")
     assert result.success
     assert env.fake.walks == [("9", True, True)]
 
 
 def test_runto_noportal(env: Env) -> None:
-    """--noportal (and -n, the same flag) turns portals off in the walk."""
-    env.runto("aylor", noportal=True)
-    assert env.fake.walks == [("9", False, True)]
+    """--noportal (and -n, the same flag) only drops the portal landing; the walk keeps both."""
+    env.walk("aylor", noportal=True)
+    assert env.fake.walks == [("9", True, True)]
 
 
 def test_runto_area_name_is_joined(env: Env) -> None:
     """A multi-word area name is joined."""
-    env.runto("city", "of", "aylor")
+    env.walk("city", "of", "aylor")
     assert env.fake.walks == [("9", True, True)]
 
 
 def test_runto_rule_applies(env: Env) -> None:
     """An area with a default rule goes where the rule says."""
-    env.runto("horath")
+    env.walk("horath")
     assert env.fake.walks == [("112", True, True)]
 
 
@@ -317,12 +331,12 @@ def test_room_not_in_the_map(env: Env) -> None:
     assert env.fake.walks == []
 
 
-def test_gr_walks_and_already_there(env: Env) -> None:
-    """gr walks to a room; in the room it says so."""
-    assert env.gr("150").success
+def test_walk_room_and_already_there(env: Env) -> None:
+    """walk <room> walks to a room; in the room it says so."""
+    assert env.walk("150").success
     assert env.fake.walks == [("112", True, True)]
     env.fake.current = "10"
-    result = env.gr("10")
+    result = env.walk("10")
     assert result.success
     assert "already" in result.message[0]
     assert len(env.fake.walks) == 1
@@ -331,7 +345,7 @@ def test_gr_walks_and_already_there(env: Env) -> None:
 def test_walk_failure(env: Env) -> None:
     """walk.start returning False gives a failure result."""
     env.fake.walk_result = False
-    result = env.runto("aylor")
+    result = env.walk("aylor")
     assert not result.success
     assert "current room is not known" in result.message[0]
 
@@ -345,7 +359,7 @@ def test_setstart(env: Env) -> None:
     assert '"aylor": 10' in env.fake.settings["startrooms"]
     assert '"zodiac": 15857' in env.fake.settings["startrooms"]
     env.fake.current = "5"
-    env.runto("aylor")
+    env.walk("aylor")
     assert env.fake.walks == [("10", True, True)]
 
 
@@ -362,7 +376,7 @@ def test_setstart_unknown_room(env: Env) -> None:
 def test_set_rules_changes_routing(env: Env) -> None:
     """Editing the rules setting changes where runto walks, with no code change."""
     env.fake.setting_set(PLUGIN_ID, "rules", '{"aylor": [{"go": 10}]}')
-    env.runto("aylor")
+    env.walk("aylor")
     assert env.fake.walks[-1] == ("10", True, True)
     with pytest.raises(ValueError, match="rules: not JSON"):
         env.fake.setting_set(PLUGIN_ID, "rules", "nope")
@@ -376,14 +390,14 @@ def test_item_gated_clause_uses_eq(env: Env) -> None:
         PLUGIN_ID, "rules", '{"ruins": [{"item": "A Heliodor Shard", "go": 301}, {"go": 300}]}'
     )
     env.fake.items = [{"name": SHARD, "itype": 20}]
-    env.runto("ruins")
+    env.walk("ruins")
     assert env.fake.walks[-1][0] == "301"
     env.fake.items = [{"name": SHARD, "itype": 5}]
-    env.runto("ruins")
+    env.walk("ruins")
     assert env.fake.walks[-1][0] == "300"
     env.fake.items = [{"name": SHARD, "itype": 20}]
     env.fake.eq_present = False
-    env.runto("ruins")
+    env.walk("ruins")
     assert env.fake.walks[-1][0] == "300"
 
 
@@ -392,13 +406,13 @@ def test_serial_portal_needs_eq_item(env: Env) -> None:
     env.fake.exits["*"] = [
         {"touid": "10", "cost": 1, "requirement": {"level": 1, "tier": 0, "serial": 8}}
     ]
-    env.runto("aylor")
+    env.walk("aylor")
     assert env.fake.walks[-1][0] == "9"
     env.fake.serials.add(8)
-    env.runto("aylor")
+    env.walk("aylor")
     assert env.fake.walks[-1][0] == "10"
     env.fake.eq_present = False
-    env.runto("aylor")
+    env.walk("aylor")
     assert env.fake.walks[-1][0] == "9"
 
 
@@ -406,10 +420,10 @@ def test_level_comes_from_gmcp(env: Env) -> None:
     """The portal's level is checked against GMCP, and 201 is assumed when it is missing."""
     env.fake.exits["*"] = [{"touid": "10", "cost": 1, "requirement": {"level": 150, "tier": 0}}]
     env.fake.gmcp = {"char.status.level": 100, "char.base.tier": 0}
-    env.runto("aylor")
+    env.walk("aylor")
     assert env.fake.walks[-1][0] == "9"
     env.fake.gmcp = {}
-    env.runto("aylor")
+    env.walk("aylor")
     assert env.fake.walks[-1][0] == "10"
 
 
@@ -422,24 +436,22 @@ def hole_exit(touid: str) -> dict[str, Any]:
 
 
 def test_known_hole_walks_normally(env: Env) -> None:
-    """With the hole known there is no trip and no exit added."""
+    """With the hole known and a portal path there is no trip."""
     env.fake.exits[HOLE] = [hole_exit("30")]
-    env.runto("sendhian")
+    env.fake.paths["40"] = portal_path("40")
+    env.walk("sendhian")
     assert env.fake.walks == [("40", True, True)]
-    assert env.fake.exit_adds == []
 
 
 def test_unknown_hole_first_trip(env: Env) -> None:
-    """The first trip walks to the hole, goes in, learns the exit, then walks on."""
-    env.runto("sendhian")
-    assert env.fake.walks == [(HOLE, True, True)]
-    env.event(env.plugin._eventcb_walk_done, target=HOLE)
+    """The first trip goes to the hole, goes in, then walks on."""
+    env.walk("sendhian")
+    assert env.fake.gotos == [(HOLE, True, True)]
+    env.event(env.plugin._eventcb_room_arrived, uid=HOLE, previous="5")
     assert env.mud == ["enter hole"]
     env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
-    assert env.fake.exit_adds == [(HOLE, "enter hole", "30", 1, None)]
     assert env.fake.walks[-1] == ("40", True, True)
-    assert env.fake.exit_removes == []
-    env.event(env.plugin._eventcb_walk_done, target="40")
+    env.event(env.plugin._eventcb_room_arrived, uid="40", previous="30")
     assert env.mud == ["enter hole"]
 
 
@@ -453,37 +465,16 @@ def test_trip_from_the_hole_room_goes_in_at_once(env: Env) -> None:
 
 def test_trip_walk_failure_reported(env: Env) -> None:
     """A trip that cannot start reports the unknown room and keeps nothing pending."""
-    env.fake.walk_result = False
+    env.fake.goto_result = False
     assert not env.runto("sendhian").success
-    env.event(env.plugin._eventcb_walk_done, target=HOLE)
+    env.event(env.plugin._eventcb_room_arrived, uid=HOLE, previous="5")
     assert env.mud == []
-
-
-def test_portal_landing_is_not_recorded(env: Env) -> None:
-    """An arrival that is a portal landing is not taken for the hole."""
-    env.fake.exits["*"] = [{"touid": "30", "cost": 1, "requirement": None}]
-    env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
-    assert env.fake.exit_adds == []
-
-
-def test_known_exit_is_never_overwritten(env: Env) -> None:
-    """An owner's known exit is not passed to exit.add."""
-    env.fake.exits[HOLE] = [hole_exit("31")]
-    env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
-    assert env.fake.exit_adds == []
-    assert env.fake.exit_removes == []
-
-
-def test_unexplored_hole_exit_is_filled_in(env: Env) -> None:
-    """A hole exit that leads to -1 counts as unknown and gets filled in."""
-    env.fake.exits[HOLE] = [hole_exit("-1")]
-    env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
-    assert env.fake.exit_adds == [(HOLE, "enter hole", "30", 1, None)]
 
 
 def test_arrival_after_pending_start_failure_reports(env: Env) -> None:
     """When the walk on cannot start, the client is told."""
-    env.runto("sendhian")
+    env.walk("sendhian")
+    env.event(env.plugin._eventcb_room_arrived, uid=HOLE, previous="5")
     env.fake.walk_result = False
     env.event(env.plugin._eventcb_room_arrived, uid="30", previous=HOLE)
     assert env.client == ["runto: could not start the walk to 40"]
@@ -494,6 +485,348 @@ def test_walk_failed_and_disconnect_clear_the_trip(env: Env) -> None:
     for callback in (env.plugin._eventcb_walk_failed, env.plugin._eventcb_disconnect):
         env.runto("sendhian")
         env.event(callback)
-        env.event(env.plugin._eventcb_walk_done, target=HOLE)
+        env.event(env.plugin._eventcb_room_arrived, uid=HOLE, previous="5")
         assert env.mud == []
         env.fake.walks.clear()
+
+
+# goto and walk
+
+
+def test_goto_sends_the_whole_path(env: Env) -> None:
+    """goto <area> goes through goto.start and never walks."""
+    result = env.goto("aylor")
+    assert result.success
+    assert "going to room 9" in result.message[0]
+    assert env.fake.gotos == [("9", True, True)]
+    assert env.fake.walks == []
+
+
+def test_walk_does_not_goto(env: Env) -> None:
+    """walk <area> goes through walk.start and never sends the whole path."""
+    result = env.walk("aylor")
+    assert result.success
+    assert "walking to room 9" in result.message[0]
+    assert env.fake.walks == [("9", True, True)]
+    assert env.fake.gotos == []
+
+
+def test_noportal_on_goto_and_walk(env: Env) -> None:
+    """-n only drops the portal landing; goto and walk still use portals and recalls."""
+    env.goto("aylor", noportal=True)
+    env.walk("aylor", noportal=True)
+    assert env.fake.gotos == [("9", True, True)]
+    assert env.fake.walks == [("9", True, True)]
+
+
+def test_runto_is_goto(env: Env) -> None:
+    """runto is kept as another name for goto."""
+    assert env.runto("aylor").success
+    assert env.fake.gotos == [("9", True, True)]
+    assert env.fake.walks == []
+    env.runto("aylor", noportal=True)
+    assert env.fake.gotos[-1] == ("9", True, True)
+
+
+def test_goto_and_walk_take_a_room_uid(env: Env) -> None:
+    """A room number goes through the rule of its area; in the room it says so."""
+    assert env.goto("150").success
+    assert env.walk("150").success
+    assert env.fake.gotos == [("112", True, True)]
+    assert env.fake.walks == [("112", True, True)]
+    env.fake.current = "10"
+    for command in (env.goto, env.walk):
+        result = command("10")
+        assert result.success
+        assert "already" in result.message[0]
+    assert len(env.fake.gotos) == 1
+    assert len(env.fake.walks) == 1
+
+
+def test_goto_failure(env: Env) -> None:
+    """goto.start returning False gives a failure result."""
+    env.fake.goto_result = False
+    result = env.goto("aylor")
+    assert not result.success
+    assert "current room is not known" in result.message[0]
+
+
+def test_goto_and_walk_fall_back_to_the_mud(env: Env) -> None:
+    """Unknown text is sent to the mud by both, and nothing goes or walks."""
+    assert env.goto("xyz").success
+    assert env.walk("xyz").success
+    assert env.mud == ["runto xyz", "runto xyz"]
+    assert env.fake.gotos == []
+    assert env.fake.walks == []
+
+
+def test_goto_known_hole_inside_vidblain_is_one_goto(env: Env) -> None:
+    """A goto that does not cross the hole is a single goto, with the hole known."""
+    env.fake.exits[HOLE] = [hole_exit("30")]
+    env.fake.current = "30"
+    env.goto("sendhian")
+    assert env.fake.gotos == [("40", True, True)]
+    assert env.fake.walks == []
+    assert env.mud == []
+
+
+def test_goto_known_hole_outside_vidblain_is_one_goto(env: Env) -> None:
+    """A goto to an area outside Vidblain is a single goto, with the hole known."""
+    env.fake.exits[HOLE] = [hole_exit("30")]
+    env.goto("aylor")
+    assert env.fake.gotos == [("9", True, True)]
+    assert env.fake.walks == []
+    assert env.mud == []
+
+
+# entering Vidblain: the mapper's shortest path decides
+
+
+def hole_path(target: str) -> dict[str, Any]:
+    """Return a path from outside that goes through the hole."""
+    steps = [
+        {"fromuid": "5", "touid": HOLE, "dir": "n", "cost": 1, "requirement": None},
+        {"fromuid": HOLE, "touid": "30", "dir": "enter hole", "cost": 1, "requirement": None},
+    ]
+    return {"start": "5", "target": target, "cost": 2, "steps": steps}
+
+
+def portal_path(target: str) -> dict[str, Any]:
+    """Return a path from outside that reaches Vidblain by a portal."""
+    steps = [{"fromuid": "5", "touid": "30", "dir": "portal", "cost": 1, "requirement": None}]
+    return {"start": "5", "target": target, "cost": 1, "steps": steps}
+
+
+def arrive(env: Env, uid: str, previous: str = "5") -> None:
+    """Fire a room arrival."""
+    env.event(env.plugin._eventcb_room_arrived, uid=uid, previous=previous)
+
+
+@pytest.mark.parametrize("command", ["goto", "walk", "runto"])
+def test_trip_goes_to_the_hole_first_with_a_goto(env: Env, command: str) -> None:
+    """From elsewhere the first leg is goto.start to the hole room, for every command."""
+    env.fake.paths["40"] = hole_path("40")
+    assert getattr(env, command)("sendhian").success
+    assert env.fake.gotos == [(HOLE, True, True)]
+    assert env.fake.walks == []
+    assert env.mud == []
+    assert env.fake.path_calls == [("5", "40", True, True)]
+
+
+def test_arrival_at_the_hole_sends_enter_hole_once(env: Env) -> None:
+    """On the arrival at the hole room `enter hole` is sent, once."""
+    env.fake.paths["40"] = hole_path("40")
+    env.goto("sendhian")
+    arrive(env, HOLE)
+    assert env.mud == ["enter hole"]
+    arrive(env, HOLE)
+    assert env.mud == ["enter hole"]
+
+
+def test_goto_lands_in_vidblain_and_goes_on(env: Env) -> None:
+    """After `enter hole` the first Vidblain arrival starts goto.start, once."""
+    env.fake.paths["40"] = hole_path("40")
+    env.goto("sendhian")
+    arrive(env, HOLE)
+    arrive(env, "31", HOLE)
+    assert env.fake.gotos == [(HOLE, True, True), ("40", True, True)]
+    assert env.fake.walks == []
+    arrive(env, "30", "31")
+    assert len(env.fake.gotos) == 2
+
+
+def test_walk_lands_in_vidblain_and_walks_on(env: Env) -> None:
+    """A walk goes to the hole by goto.start, then walk.start runs from the landing room."""
+    env.fake.paths["40"] = hole_path("40")
+    env.walk("sendhian")
+    arrive(env, HOLE)
+    arrive(env, "30", HOLE)
+    assert env.fake.gotos == [(HOLE, True, True)]
+    assert env.fake.walks == [("40", True, True)]
+
+
+def test_noportal_keeps_portals_and_recalls_on_every_leg(env: Env) -> None:
+    """-n changes no leg: the path search, the hole leg and the last leg use both."""
+    env.fake.paths["40"] = hole_path("40")
+    env.goto("sendhian", noportal=True)
+    assert env.fake.path_calls == [("5", "40", True, True)]
+    assert env.fake.gotos == [(HOLE, True, True)]
+    arrive(env, HOLE)
+    arrive(env, "30", HOLE)
+    assert env.fake.gotos[-1] == ("40", True, True)
+    env.walk("sendhian", noportal=True)
+    arrive(env, HOLE)
+    arrive(env, "31", HOLE)
+    assert env.fake.walks == [("40", True, True)]
+
+
+def test_already_at_the_hole_sends_enter_hole_at_once(env: Env) -> None:
+    """In the hole room there is no leg to it; goto and walk go on after landing."""
+    env.fake.current = HOLE
+    env.fake.paths["40"] = hole_path("40")
+    assert env.goto("sendhian").success
+    assert env.mud == ["enter hole"]
+    assert env.fake.gotos == []
+    arrive(env, "30", HOLE)
+    assert env.fake.gotos == [("40", True, True)]
+    env.walk("sendhian")
+    arrive(env, "30", HOLE)
+    assert env.fake.walks == [("40", True, True)]
+
+
+def test_vidblain_arrival_during_the_hole_leg_does_nothing(env: Env) -> None:
+    """Only the hole room moves the trip on; other arrivals are ignored."""
+    env.fake.paths["40"] = hole_path("40")
+    env.goto("sendhian")
+    arrive(env, "30")
+    arrive(env, "10")
+    arrive(env, "9999")
+    assert env.mud == []
+    assert env.fake.gotos == [(HOLE, True, True)]
+    assert env.client == []
+
+
+def test_arrival_outside_vidblain_after_enter_hole_does_nothing(env: Env) -> None:
+    """After `enter hole` the trip waits through rooms outside Vidblain."""
+    env.fake.paths["40"] = hole_path("40")
+    env.goto("sendhian")
+    arrive(env, HOLE)
+    arrive(env, "10", HOLE)
+    arrive(env, "9999", "10")
+    assert env.fake.gotos == [(HOLE, True, True)]
+    assert env.client == []
+    arrive(env, "30", "10")
+    assert env.fake.gotos[-1] == ("40", True, True)
+
+
+def test_arrival_at_the_hole_without_a_trip_does_nothing(env: Env) -> None:
+    """The hole room or a Vidblain room with no pending trip sends and starts nothing."""
+    arrive(env, HOLE)
+    arrive(env, "30", HOLE)
+    assert env.mud == []
+    assert env.fake.gotos == []
+    assert env.fake.walks == []
+
+
+def test_start_failure_after_landing_keeps_the_failure_line(env: Env) -> None:
+    """When goto.start or walk.start cannot start from the landing room, the client is told."""
+    env.fake.paths["40"] = hole_path("40")
+    env.goto("sendhian")
+    arrive(env, HOLE)
+    env.fake.goto_result = False
+    arrive(env, "30", HOLE)
+    assert env.client == ["runto: could not start the trip to 40"]
+    env.fake.goto_result = True
+    env.walk("sendhian")
+    arrive(env, HOLE)
+    env.fake.walk_result = False
+    arrive(env, "30", HOLE)
+    assert env.client[-1] == "runto: could not start the walk to 40"
+
+
+def test_goto_to_the_hole_failure_is_reported_and_clears_the_trip(env: Env) -> None:
+    """When the leg to the hole cannot start, today's failure line shows and nothing waits."""
+    env.fake.goto_result = False
+    for command in (env.goto, env.walk):
+        result = command("sendhian")
+        assert not result.success
+        assert "current room is not known" in result.message[0]
+    arrive(env, HOLE)
+    arrive(env, "30", HOLE)
+    assert env.mud == []
+    assert env.fake.walks == []
+
+
+def test_portal_path_into_vidblain_starts_directly(env: Env) -> None:
+    """A shortest path that reaches Vidblain by a portal skips runto vidblain."""
+    env.fake.paths["40"] = portal_path("40")
+    env.goto("sendhian")
+    env.walk("sendhian")
+    assert env.mud == []
+    assert env.fake.gotos == [("40", True, True)]
+    assert env.fake.walks == [("40", True, True)]
+    env.event(env.plugin._eventcb_room_arrived, uid="30", previous="5")
+    assert env.fake.gotos == [("40", True, True)]
+    assert env.fake.walks == [("40", True, True)]
+
+
+def test_no_path_into_vidblain_takes_the_hole_route(env: Env) -> None:
+    """With no path from the map, the trip goes to the hole, enters it and goes on."""
+    assert env.goto("sendhian").success
+    assert env.fake.gotos == [(HOLE, True, True)]
+    arrive(env, HOLE)
+    assert env.mud == ["enter hole"]
+    arrive(env, "30", HOLE)
+    assert env.fake.gotos[-1] == ("40", True, True)
+
+
+def test_unknown_current_room_is_the_old_failure(env: Env) -> None:
+    """With no current room nothing is sent and the start reports the failure."""
+    env.fake.current = None
+    env.fake.goto_result = False
+    result = env.goto("sendhian")
+    assert not result.success
+    assert "current room is not known" in result.message[0]
+    assert env.mud == []
+
+
+def test_trip_inside_vidblain_is_a_single_start(env: Env) -> None:
+    """Inside Vidblain no path search and no runto vidblain: one start."""
+    env.fake.current = "30"
+    env.goto("sendhian")
+    env.walk("sendhian")
+    assert env.fake.gotos == [("40", True, True)]
+    assert env.fake.walks == [("40", True, True)]
+    assert env.mud == []
+    assert env.fake.path_calls == []
+
+
+def test_trip_outside_vidblain_is_unchanged(env: Env) -> None:
+    """A trip that does not enter Vidblain is a single start, with no path search."""
+    env.goto("aylor")
+    env.walk("aylor")
+    assert env.fake.gotos == [("9", True, True)]
+    assert env.fake.walks == [("9", True, True)]
+    assert env.mud == []
+    assert env.fake.path_calls == []
+
+
+def test_a_later_trip_replaces_the_pending_one(env: Env) -> None:
+    """A trip that does not enter Vidblain forgets one waiting for the landing."""
+    env.goto("sendhian")
+    env.goto("aylor")
+    arrive(env, HOLE)
+    arrive(env, "30", HOLE)
+    assert env.mud == []
+    assert env.fake.gotos == [(HOLE, True, True), ("9", True, True)]
+
+
+def test_walk_failed_and_disconnect_forget_the_waiting_trip(env: Env) -> None:
+    """A failed walk or a disconnect ends a trip in either stage."""
+    for callback in (env.plugin._eventcb_walk_failed, env.plugin._eventcb_disconnect):
+        env.goto("sendhian")
+        env.event(callback)
+        arrive(env, HOLE)
+        env.goto("sendhian")
+        arrive(env, HOLE)
+        env.event(callback)
+        arrive(env, "30", HOLE)
+    assert env.fake.gotos == [(HOLE, True, True)] * 4
+    assert env.fake.walks == []
+    assert env.mud == ["enter hole"] * 2
+
+
+def test_runto_vidblain_is_never_sent(env: Env) -> None:
+    """No route sends the MUD's `runto vidblain`."""
+    for path in (hole_path("40"), None):
+        env.fake.paths.clear()
+        if path:
+            env.fake.paths["40"] = path
+        env.goto("sendhian")
+        arrive(env, HOLE)
+        arrive(env, "30", HOLE)
+        env.walk("sendhian")
+        arrive(env, HOLE)
+        arrive(env, "30", HOLE)
+    assert env.mud
+    assert "runto vidblain" not in env.mud

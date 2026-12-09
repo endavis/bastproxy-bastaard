@@ -34,13 +34,10 @@ from ._target import (
     resolve_room,
 )
 from ._vidblain import (
-    HOLE_AREA,
     HOLE_COMMAND,
     HOLE_ROOM,
     VIDBLAIN_AREAS,
-    hole_touid,
     needs_hole,
-    should_record,
 )
 
 __all__ = [
@@ -49,7 +46,6 @@ __all__ = [
     "DEFAULT_RULES",
     "DEFAULT_STARTROOMS",
     "DEFAULT_TIER",
-    "HOLE_AREA",
     "HOLE_COMMAND",
     "HOLE_ROOM",
     "PORTAL_ITYPE",
@@ -65,7 +61,6 @@ __all__ = [
     "area_entry",
     "canonical",
     "find_area",
-    "hole_touid",
     "int_or",
     "lowest_room",
     "needs_hole",
@@ -77,7 +72,6 @@ __all__ = [
     "resolve_room",
     "rules_problem",
     "rules_text",
-    "should_record",
     "startrooms_problem",
     "startrooms_text",
 ]
