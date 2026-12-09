@@ -305,9 +305,9 @@ def test_walk_area_walks(env: Env) -> None:
 
 
 def test_runto_noportal(env: Env) -> None:
-    """--noportal (and -n, the same flag) turns portals off in the walk."""
+    """--noportal (and -n, the same flag) only drops the portal landing; the walk keeps both."""
     env.walk("aylor", noportal=True)
-    assert env.fake.walks == [("9", False, True)]
+    assert env.fake.walks == [("9", True, True)]
 
 
 def test_runto_area_name_is_joined(env: Env) -> None:
@@ -545,11 +545,11 @@ def test_walk_does_not_goto(env: Env) -> None:
 
 
 def test_noportal_on_goto_and_walk(env: Env) -> None:
-    """-n turns portals off on both and leaves recalls on."""
+    """-n only drops the portal landing; goto and walk still use portals and recalls."""
     env.goto("aylor", noportal=True)
     env.walk("aylor", noportal=True)
-    assert env.fake.gotos == [("9", False, True)]
-    assert env.fake.walks == [("9", False, True)]
+    assert env.fake.gotos == [("9", True, True)]
+    assert env.fake.walks == [("9", True, True)]
 
 
 def test_runto_is_goto(env: Env) -> None:
@@ -558,7 +558,7 @@ def test_runto_is_goto(env: Env) -> None:
     assert env.fake.gotos == [("9", True, True)]
     assert env.fake.walks == []
     env.runto("aylor", noportal=True)
-    assert env.fake.gotos[-1] == ("9", False, True)
+    assert env.fake.gotos[-1] == ("9", True, True)
 
 
 def test_goto_and_walk_take_a_room_uid(env: Env) -> None:
@@ -678,19 +678,19 @@ def test_walk_lands_in_vidblain_and_walks_on(env: Env) -> None:
     assert env.fake.walks == [("40", True, True)]
 
 
-def test_noportal_keeps_recalls_on_every_leg(env: Env) -> None:
-    """-n goes to the path search, the leg to the hole and the last leg; recalls stay on."""
+def test_noportal_keeps_portals_and_recalls_on_every_leg(env: Env) -> None:
+    """-n changes no leg: the path search, the hole leg and the last leg use both."""
     env.fake.paths["40"] = hole_path("40")
     env.goto("sendhian", noportal=True)
-    assert env.fake.path_calls == [("5", "40", False, True)]
-    assert env.fake.gotos == [(HOLE, False, True)]
+    assert env.fake.path_calls == [("5", "40", True, True)]
+    assert env.fake.gotos == [(HOLE, True, True)]
     arrive(env, HOLE)
     arrive(env, "30", HOLE)
-    assert env.fake.gotos[-1] == ("40", False, True)
+    assert env.fake.gotos[-1] == ("40", True, True)
     env.walk("sendhian", noportal=True)
     arrive(env, HOLE)
     arrive(env, "31", HOLE)
-    assert env.fake.walks == [("40", False, True)]
+    assert env.fake.walks == [("40", True, True)]
 
 
 def test_already_at_the_hole_sends_enter_hole_at_once(env: Env) -> None:

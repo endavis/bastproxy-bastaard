@@ -135,7 +135,7 @@ def test_int_or() -> None:
 def test_lowest_room_when_nothing_else_applies() -> None:
     """Step 5: the lowest numeric uid."""
     plan = go(FakeMap(), "aylor")
-    assert plan == Plan("walk", "9", "aylor", "lowest", True)
+    assert plan == Plan("walk", "9", "aylor", "lowest")
 
 
 def test_start_room_beats_lowest() -> None:
@@ -253,16 +253,16 @@ def test_portal_ties() -> None:
 
 
 def test_noportal() -> None:
-    """--noportal skips portals and says so in the plan."""
+    """--noportal skips the portal landing room of an area."""
     view = FakeMap()
     view.exits = [portal("10")]
     plan = go(view, "aylor", noportal=True)
-    assert (plan.target, plan.via, plan.portals) == ("9", "lowest", False)
+    assert (plan.target, plan.via) == ("9", "lowest")
 
 
 def test_area_without_rooms_goes_to_the_mud() -> None:
     """An area the map has no rooms for is left to the mud's runto."""
-    assert go(FakeMap(), "empty") == Plan("mud", None, "empty", "", True, "runto empty")
+    assert go(FakeMap(), "empty") == Plan("mud", None, "empty", "", "runto empty")
 
 
 def test_room_targets() -> None:
@@ -274,7 +274,7 @@ def test_room_targets() -> None:
     assert go(FakeMap(), "700", rules=rules, current="647").target == "700"
     assert go(FakeMap(), "99999") == Plan("missing", "99999")
     assert go(FakeMap(), "9", current="9").action == "here"
-    assert go(FakeMap(), "9", noportal=True).portals is False
+    assert go(FakeMap(), "9", noportal=True) == go(FakeMap(), "9")
 
 
 def test_resolve_room_directly() -> None:

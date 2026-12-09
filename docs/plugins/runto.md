@@ -32,7 +32,7 @@ The map has to hold the areas and rooms. Import a MUSHclient map with
 
 | Command | What it does |
 | :--- | :--- |
-| `#bp.bastaard.runto.goto <area or room> [-n]` | Go to an area (keyword, name or part of a unique name) or a room number, sending the whole path to the MUD at once, like `#bp.client.mapper.goto`. `-n` or `--noportal` skips portals; it does not turn recalls off. |
+| `#bp.bastaard.runto.goto <area or room> [-n]` | Go to an area (keyword, name or part of a unique name) or a room number, sending the whole path to the MUD at once, like `#bp.client.mapper.goto`. `-n` or `--noportal` only stops the plugin from choosing a portal landing room for an area; the trip itself still uses portals and recalls, and for a room number `-n` changes nothing. |
 | `#bp.bastaard.runto.walk <area or room> [-n]` | The same target choice, walking step by step, like `#bp.client.mapper.walkto`. `-n` works as for `goto`. |
 | `#bp.bastaard.runto.runto <area or room> [-n]` | Another name for `goto`. |
 | `#bp.bastaard.runto.setstart` | Make the current room the start room of its area. |
@@ -48,7 +48,7 @@ is sent, because the MUD's `runto` does not take room numbers.
 For `goto <area>` and `walk <area>` the plugin takes the first step that finds a room:
 
 1. The first unbounded clause of the area's rule that matches and has a `go` room.
-2. Unless `-n` / `--noportal` (which turns off portals only, not recalls): a portal into the area that the character may use. Ties go to the lower
+2. Unless `-n` / `--noportal`: a portal into the area that the character may use. Ties go to the lower
    cost, then the lower room number.
 3. The one room of the area whose note is the area keyword.
 4. The area's entry in `startrooms`.
@@ -121,9 +121,10 @@ What changed from the Lua plugin:
 #bp.bastaard.runto.walk aylor
 ```
 
-### avoid portals
+### not pick a portal landing room
 
-`-n` turns portals off and keeps recalls:
+`-n` skips step 2 above for an area. The trip to the room it picks still uses portals and recalls,
+like the MUSHclient plugin, whose `nop` did the same:
 
 ```text
 #bp.bastaard.runto.goto aylor --noportal
@@ -217,7 +218,7 @@ at all, the trip goes by the hole:
    way you asked: `goto` sends the whole path, `walk` walks it.
 
 The path after the hole is planned from the room you land in because where the hole lands varies.
-Other arrivals on the way are ignored. `-n` is kept for every leg: portals off, recalls on. If
+Other arrivals on the way are ignored. `-n` changes none of the legs: every path search and start uses portals and recalls. If
 `goto` or `walk` cannot start from the landing room, you are told
 `runto: could not start the trip to <room>` (`walk` for a walk). A trip that does not enter
 Vidblain, and one that starts inside it, are not changed.
