@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from bastproxy.libs.logger import log_to
@@ -28,7 +28,6 @@ from ..libs import (
     SETTING_RULES,
     SETTING_STARTROOMS,
     VIDBLAIN_AREAS,
-    VIDBLAIN_COMMAND,
     MapView,
     Plan,
     RuleError,
@@ -58,11 +57,20 @@ EVENT_DISCONNECT = "ev_libs.net.mud_muddisconnect"
 
 @dataclass(frozen=True)
 class _Trip:
-    """A trip that waits for the character to land in Vidblain: where to, portals or not, how."""
+    """A trip through the Vidblain hole: where to, portals or not, how, and its stage.
+
+    The stage is ``STAGE_HOLE`` while the character goes to the hole room and ``STAGE_VIDBLAIN``
+    once ``enter hole`` is sent, until the character lands in a Vidblain area.
+    """
 
     target: str
     portals: bool
     whole: bool
+    stage: str = "hole"
+
+
+STAGE_HOLE = "hole"
+STAGE_VIDBLAIN = "vidblain"
 
 
 class _ApiMap(MapView):
@@ -202,6 +210,20 @@ class RuntoPlugin(BasePlugin):
             for step in path.get("steps", [])
         )
 
+    def _enter_hole(self, trip: _Trip, current: str) -> CommandResult:
+        """Start a trip through the hole: enter at once in the hole room, else go there first."""
+        if current == HOLE_ROOM:
+            self._pending = replace(trip, stage=STAGE_VIDBLAIN)
+            self._send_to_mud(HOLE_COMMAND)
+            return CommandResult(True, [f"runto: entering the hole on the way to {trip.target}"])
+        # the leg to the hole is always a whole-path goto: the mapper picks the fastest way, and
+        # the arrival at the hole room is what sends the command
+        self._pending = replace(trip, stage=STAGE_HOLE)
+        if self._start(HOLE_ROOM, trip.portals, whole=True):
+            return CommandResult(True, [f"runto: going to the hole, then to {trip.target}"])
+        self._pending = None
+        return CommandResult(False, ["runto: the current room is not known"])
+
     # going
 
     def _start(self, target: str, portals: bool, whole: bool) -> bool:
@@ -241,19 +263,15 @@ class RuntoPlugin(BasePlugin):
             return CommandResult(True, [f"runto: already in room {plan.target}"])
         target = plan.target
         # into Vidblain from outside, the mapper's shortest path decides: through the hole (or no
-        # path at all) the MUD's own `runto vidblain` does the entering, and where it lands varies,
-        # so the rest is planned from the landing room (see the room-arrived handler); a path that
-        # reaches the target by a portal is started as it is
+        # path at all) the trip goes to the hole room and enters it; where the hole lands varies,
+        # so the rest is planned from the landing room (see the room-arrived handler). A path that
+        # reaches the target by a portal is started as it is.
         if (
             current is not None
             and needs_hole(plan.area, self._area_of(current), False)
             and self._through_the_hole(current, target, plan.portals)
         ):
-            self._pending = _Trip(target, plan.portals, whole)
-            self._send_to_mud(VIDBLAIN_COMMAND)
-            return CommandResult(
-                True, [f"runto: entering Vidblain with '{VIDBLAIN_COMMAND}', then on to {target}"]
-            )
+            return self._enter_hole(_Trip(target, plan.portals, whole), current)
         self._pending = None
         if self._start(target, plan.portals, whole):
             verb = "going" if whole else "walking"
@@ -333,14 +351,20 @@ class RuntoPlugin(BasePlugin):
             return
         uid = str(uid)
         previous = record.get("previous")
-        # the exit is only mapper knowledge now: a trip no longer needs it, since it enters
-        # Vidblain with `runto vidblain`; it is learned when the owner goes through the hole
+        # the exit is mapper knowledge: a trip does not need it, since the landing room varies
         if previous == HOLE_ROOM and should_record(
             str(previous), uid, self._area_of(uid), self._hole_known(), self._landings()
         ):
             self._map("exit.add")(HOLE_ROOM, HOLE_COMMAND, uid, 1, None)
+        if self._pending is None:
+            return
+        if self._pending.stage == STAGE_HOLE:
+            if uid == HOLE_ROOM:
+                self._pending = replace(self._pending, stage=STAGE_VIDBLAIN)
+                self._send_to_mud(HOLE_COMMAND)
+            return
         area = self._area_of(uid)
-        if self._pending is None or area is None or area not in VIDBLAIN_AREAS:
+        if area is None or area not in VIDBLAIN_AREAS:
             return
         pending, self._pending = self._pending, None
         if not self._start(pending.target, pending.portals, pending.whole):

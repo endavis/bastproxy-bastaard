@@ -202,24 +202,30 @@ walk then uses it whenever you still have the item.
 
 ### get into Vidblain
 
-A `goto` or `walk` into `vidblain`, `sendhian`, `omentor`, `imperial` or `darklight` from outside
-asks the map for its shortest path first. When that path goes through the hole in room 11910 (the
-`enter hole` exit), or the map has no path at all, the plugin sends the MUD's own `runto vidblain`
-and nothing else. On the first room you arrive in that belongs to a Vidblain area it goes on from
-that room the way you asked: `goto` sends the whole path, `walk` walks it. `-n` is kept for both
-legs: portals off, recalls on.
+Vidblain is entered through a hole in room 11910. A `goto` or `walk` into `vidblain`, `sendhian`,
+`omentor`, `imperial` or `darklight` from outside asks the map for its shortest path first. When
+that path reaches the target another way, such as a portal, the normal `goto` or `walk` runs at
+once. When the path goes through the hole (the `enter hole` exit of 11910), or the map has no path
+at all, the trip goes by the hole:
 
-It does not walk to the hole and send `enter hole`, because the room the hole lands in varies, so
-the path after it can only be planned from the room you actually land in. When the shortest path
-reaches the target by a portal that leads into Vidblain, the normal `goto` or `walk` runs at once
-and `runto vidblain` is not used. A trip that does not enter Vidblain, and one that starts inside
-it, are not changed. If `goto` or `walk` cannot start from the landing room, you are told
-`runto: could not start the trip to <room>` (`walk` for a walk).
+1. In room 11910 already, the plugin sends `enter hole` at once.
+2. Elsewhere, it sends the whole path to 11910 with `goto.start`, for `goto`, `walk` and `runto`
+   alike, because the mapper picks the fastest way. If that cannot start (the current room is not
+   known), you are told `runto: the current room is not known` and no trip waits.
+3. On the arrival in 11910 it sends `enter hole`.
+4. On the first room you arrive in that belongs to a Vidblain area it goes on from that room the
+   way you asked: `goto` sends the whole path, `walk` walks it.
 
-A trip waiting for the landing is forgotten on a disconnect, when a mapper walk fails, or when you
-start another trip. The plugin still stores the `enter hole` exit of room 11910 when you go through
-the hole yourself, so the map knows it; it never removes or overwrites an exit that is already
-known, and fills in one that leads to `-1`.
+The path after the hole is planned from the room you land in because where the hole lands varies.
+Other arrivals on the way are ignored. `-n` is kept for every leg: portals off, recalls on. If
+`goto` or `walk` cannot start from the landing room, you are told
+`runto: could not start the trip to <room>` (`walk` for a walk). A trip that does not enter
+Vidblain, and one that starts inside it, are not changed.
+
+A waiting trip is forgotten on a disconnect, when a mapper walk fails, or when you start another
+trip. The plugin stores the `enter hole` exit of room 11910 when you go through the hole, so the
+map knows it; it never removes or overwrites an exit that is already known, and fills in one that
+leads to `-1`.
 
 ## Design notes
 

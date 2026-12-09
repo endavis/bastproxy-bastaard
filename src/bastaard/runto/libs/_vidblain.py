@@ -6,8 +6,6 @@ from typing import Any
 HOLE_ROOM = "11910"
 HOLE_COMMAND = "enter hole"
 HOLE_AREA = "vidblain"
-# The MUD's own command into Vidblain; the hole's landing room varies.
-VIDBLAIN_COMMAND = "runto vidblain"
 # The areas Lua's vidblaina setting listed; reaching them from outside enters Vidblain first.
 VIDBLAIN_AREAS: frozenset[str] = frozenset(
     {"vidblain", "sendhian", "omentor", "imperial", "darklight"}
