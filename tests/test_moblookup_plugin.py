@@ -241,6 +241,42 @@ def test_goto_area_only_goes_to_the_area(env: Env) -> None:
     assert env.fake.go_calls == ["mosswood"]
 
 
+def test_goto_area_only_goes_to_the_kill_room_in_the_area(env: Env) -> None:
+    """With an area and no room name, a kill room in the area wins over the area."""
+    env.fake.kills = [{"name": "a gnarl", "room_id": 12, "kills": 3}]
+    result = env.run(env.plugin._command_goto, mob="a gnarl", area="mosswood", room="")
+    assert result.success
+    assert env.fake.go_calls == ["12"]
+
+
+def test_goto_area_only_ignores_kill_rooms_outside_the_area(env: Env) -> None:
+    """Kill rooms of another area leave the area as the target."""
+    env.fake.kills = [{"name": "a gnarl", "room_id": 21, "kills": 8}]
+    env.run(env.plugin._command_goto, mob="a gnarl", area="mosswood", room="")
+    assert env.fake.go_calls == ["mosswood"]
+
+
+def test_goto_area_only_takes_the_most_killed_room_in_the_area(env: Env) -> None:
+    """Of several kill rooms in the area the most-killed one wins."""
+    env.fake.kills = [
+        {"name": "a gnarl", "room_id": 21, "kills": 9},
+        {"name": "a gnarl", "room_id": 11, "kills": 5},
+        {"name": "a gnarl", "room_id": 12, "kills": 2},
+    ]
+    env.run(env.plugin._command_goto, mob="a gnarl", area="mosswood", room="")
+    assert env.fake.go_calls == ["11"]
+
+
+def test_goto_room_name_is_not_overridden_by_another_kill_room(env: Env) -> None:
+    """With a room name, a kill room of the area that is not named does not win."""
+    env.fake.kills = [
+        {"name": "a gnarl", "room_id": 12, "kills": 9},
+        {"name": "a gnarl", "room_id": 11, "kills": 1},
+    ]
+    env.run(env.plugin._command_goto, mob="a gnarl", area="mosswood", room="A Quiet Glade")
+    assert env.fake.go_calls == ["11"]
+
+
 def test_goto_area_when_the_room_is_not_mapped(env: Env) -> None:
     """A room name the map lacks falls back to the area."""
     env.run(env.plugin._command_goto, mob="a gnarl", area="mosswood", room="Nowhere")

@@ -8,6 +8,7 @@ from bastaard.moblookup.libs import (
     choose_room,
     exact_rooms,
     group_kills,
+    kill_room,
     pick,
     same_name,
     split_location,
@@ -98,3 +99,15 @@ def test_group_kills_groups_sorts_and_totals() -> None:
     assert mobs[1].total == 9
     assert mobs[1].rooms == [("6", 7), ("5", 2)]
     assert group_kills([]) == []
+
+
+def test_kill_room_most_killed_candidate() -> None:
+    """The first kill room that is a candidate wins, even with one candidate."""
+    assert kill_room(["7", "8"], ["5", "8", "7"]) == Choice("8", "kills")
+    assert kill_room(["7"], ["7"]) == Choice("7", "kills")
+
+
+def test_kill_room_none() -> None:
+    """No kill room among the candidates, or no candidate, is no choice."""
+    assert kill_room(["7", "8"], ["5"]) == Choice(None)
+    assert kill_room([], ["5"]) == Choice(None)

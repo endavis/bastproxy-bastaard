@@ -61,6 +61,10 @@ area, or of every area when there is no area. Then the first step that gives a r
 4. Otherwise, an area: if you are already in it, you are told and nothing moves; if not, runto
    goes to the area. An area the map does not know is passed to runto as typed.
 
+With an area and no room name, the candidates are all the map rooms of the area, and only the
+kill step applies: the room where you killed the mob most that is one of them wins. Otherwise
+runto goes to the area as in step 4 (steps 1 and 3 do not apply).
+
 With no area and no room, or a room name the map lacks and no area, you are told there is nothing
 to go to. The move itself is runto's `go` API, so its rules for portals, notes, start rooms and
 the Vidblain hole apply, as does its `runto <area>` fallback to the MUD.

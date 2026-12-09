@@ -14,6 +14,7 @@ from ..libs import (
     choose_room,
     exact_rooms,
     group_kills,
+    kill_room,
     pick,
     same_name,
     split_location,
@@ -94,7 +95,12 @@ class MoblookupPlugin(BasePlugin):
     # the room choice
 
     def _goto_mob(self, mob: str, area_text: str, room_name: str) -> CommandResult:
-        """Choose a room for a mob and go there, or its area; report when nothing is found."""
+        """Choose a room for a mob and go there, or its area; report when nothing is found.
+
+        With a room name the candidates are the map rooms with that name. With only an area they
+        are all the map rooms of the area, and only the kill step applies: the most-killed room
+        among them, else the area itself.
+        """
         area_text = area_text.strip()
         room_name = room_name.strip()
         if not area_text and not room_name:
@@ -108,8 +114,13 @@ class MoblookupPlugin(BasePlugin):
                 else self._map("room.list")(name=room_name)
             )
             candidates = exact_rooms(found, room_name)
-        kills = self._kill_rooms(mob) if len(candidates) > 1 else []
-        choice = choose_room(candidates, kills)
+            kills = self._kill_rooms(mob) if len(candidates) > 1 else []
+            choice = choose_room(candidates, kills)
+        else:
+            if keyword:
+                candidates = [str(room["uid"]) for room in self._map("room.list")(area=keyword)]
+            kills = self._kill_rooms(mob) if candidates else []
+            choice = kill_room(candidates, kills)
         if choice.room is not None:
             success, lines = self._go(choice.room)
             return CommandResult(

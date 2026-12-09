@@ -87,6 +87,19 @@ def choose_room(candidates: Sequence[str], kill_rooms: Sequence[str]) -> Choice:
     return Choice(unique[0], "first")
 
 
+def kill_room(candidates: Sequence[str], kill_rooms: Sequence[str]) -> Choice:
+    """Choose, among the rooms of an area, the room where the mob was killed most.
+
+    Only the kill step: the first kill room (most kills first) that is a candidate. With no
+    such room there is no choice, and the caller goes to the area.
+    """
+    wanted = {str(room) for room in candidates}
+    for room in kill_rooms:
+        if str(room) in wanted:
+            return Choice(str(room), "kills")
+    return Choice(None)
+
+
 def pick[T](items: Sequence[T], number: int | None) -> tuple[int, T]:
     """Return the 1-based index and the item for ``number``.
 
