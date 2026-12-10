@@ -69,6 +69,9 @@ class FakeApi:
         self.speedwalk_present = False
         self.speedwalk_result = True
         self.speedwalks: list[str] = []
+        self.speedwalk_run_present = False
+        self.speedwalk_run_result = True
+        self.speedwalk_runs: list[str] = []
         self.carried: object = []
         self.carried_calls = 0
         self.gmcp: dict[str, Any] = {}
@@ -96,6 +99,7 @@ class FakeApi:
             f"{MAPPER}:path.get": self._path_get,
             EQ_CARRIED: self._carried_get,
             "plugins.aardwolf.mapper:speedwalk.goto": self._speedwalk_goto,
+            "plugins.aardwolf.mapper:speedwalk.run": self._speedwalk_run,
         }
         return table[name]
 
@@ -110,7 +114,13 @@ class FakeApi:
         self.speedwalks.append(target)
         return self.speedwalk_result
 
+    def _speedwalk_run(self, area: str) -> bool:
+        self.speedwalk_runs.append(area)
+        return self.speedwalk_run_result
+
     def _api_exists(self, name: str) -> bool:
+        if name == "plugins.aardwolf.mapper:speedwalk.run":
+            return self.speedwalk_run_present
         if name == "plugins.aardwolf.mapper:speedwalk.goto":
             return self.speedwalk_present
         return self.eq_present if name.startswith("plugins.aardwolf.eq") else True
@@ -351,11 +361,13 @@ def test_runto_rule_applies(env: Env) -> None:
 
 
 def test_unknown_text_goes_to_the_mud(env: Env) -> None:
-    """runto xyz is sent to the mud and nothing walks."""
+    """runto xyz with no path to Aylor recall sends nothing and fails."""
     result = env.runto("xyz")
-    assert result.success
-    assert env.mud == ["runto xyz"]
+    assert not result.success
+    assert "no path to Aylor recall" in result.message[0]
+    assert env.mud == []
     assert env.fake.walks == []
+    assert env.fake.gotos == []
 
 
 def test_room_not_in_the_map(env: Env) -> None:
@@ -626,10 +638,11 @@ def test_goto_failure(env: Env) -> None:
 
 
 def test_goto_and_walk_fall_back_to_the_mud(env: Env) -> None:
-    """Unknown text is sent to the mud by both, and nothing goes or walks."""
-    assert env.goto("xyz").success
-    assert env.walk("xyz").success
-    assert env.mud == ["runto xyz", "runto xyz"]
+    """With no path to Aylor recall, both fail, send nothing, and nothing goes or walks."""
+    for result in (env.goto("xyz"), env.walk("xyz")):
+        assert not result.success
+        assert "no path to Aylor recall" in result.message[0]
+    assert env.mud == []
     assert env.fake.gotos == []
     assert env.fake.walks == []
 
@@ -942,11 +955,11 @@ def test_go_api_noportal(env: Env) -> None:
 
 
 def test_go_api_unknown_text_goes_to_the_mud(env: Env) -> None:
-    """Unknown text is sent as `runto <text>` and reported as success."""
+    """With no path to Aylor recall, unknown text sends nothing and fails."""
     success, lines = env.plugin._api_go("xyz")
-    assert success
-    assert env.mud == ["runto xyz"]
-    assert "sent 'runto xyz'" in lines[0]
+    assert not success
+    assert env.mud == []
+    assert "no path to Aylor recall" in lines[0]
     assert env.fake.gotos == []
 
 
@@ -1053,3 +1066,170 @@ def test_speedwalk_leaves_the_hole_route_alone(env: Env) -> None:
     assert env.goto("sendhian").success
     assert env.fake.gotos == [(HOLE, True, True)]
     assert env.fake.speedwalks == []
+
+
+# an area the map has no room for: recall, then the mud's runto
+
+RECALL = "32418"
+
+
+def with_recall_path(env: Env) -> None:
+    """Give the fake map a path from the current room to Aylor recall."""
+    env.fake.paths[RECALL] = {"cost": 1, "steps": []}
+
+
+def test_speedwalk_run_takes_the_area(env: Env) -> None:
+    """With speedwalk.run present and accepting, the area's route is walked, nothing sent."""
+    env.fake.areas.append({"uid": "labyrinth", "name": "The Labyrinth"})
+    env.fake.speedwalk_run_present = True
+    result = env.runto("labyrinth")
+    assert result.success
+    assert "speedwalk route" in result.message[0]
+    assert env.fake.speedwalk_runs == ["labyrinth"]
+    assert env.mud == []
+    assert env.fake.gotos == []
+    arrive(env, RECALL)
+    assert env.mud == []
+
+
+def test_speedwalk_run_declining_falls_through(env: Env) -> None:
+    """When speedwalk.run returns False the recall trip is used, with the raw text for unknown."""
+    env.fake.speedwalk_run_present = True
+    env.fake.speedwalk_run_result = False
+    with_recall_path(env)
+    assert env.runto("xyz").success
+    assert env.fake.speedwalk_runs == ["xyz"]
+    assert env.fake.gotos == [(RECALL, True, True)]
+
+
+def test_recall_then_runto_by_goto(env: Env) -> None:
+    """With a path to recall, goto it and send runto once on arrival."""
+    env.fake.areas.append({"uid": "labyrinth", "name": "The Labyrinth"})
+    with_recall_path(env)
+    result = env.runto("labyrinth")
+    assert result.success
+    assert "going to Aylor recall (32418), then sending 'runto labyrinth'" in result.message[0]
+    assert env.fake.gotos == [(RECALL, True, True)]
+    assert env.mud == []
+    arrive(env, RECALL)
+    assert env.mud == ["runto labyrinth"]
+    arrive(env, RECALL)
+    assert env.mud == ["runto labyrinth"]
+
+
+def test_recall_trip_walks_in_walk_mode(env: Env) -> None:
+    """walk uses walk.start for the leg to recall."""
+    with_recall_path(env)
+    assert env.walk("xyz").success
+    assert env.fake.walks == [(RECALL, True, True)]
+    assert env.fake.gotos == []
+    arrive(env, RECALL)
+    assert env.mud == ["runto xyz"]
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_recall_trip_for_the_go_api(env: Env, whole: bool) -> None:
+    """The go API starts the recall leg by goto or walk as whole says."""
+    with_recall_path(env)
+    success, lines = env.plugin._api_go("xyz", whole=whole)
+    assert success
+    assert "going to Aylor recall" in lines[0]
+    assert (env.fake.gotos if whole else env.fake.walks) == [(RECALL, True, True)]
+    assert (env.fake.walks if whole else env.fake.gotos) == []
+
+
+def test_arrival_at_another_room_sends_nothing(env: Env) -> None:
+    """Rooms on the way to recall send nothing and keep the trip pending."""
+    with_recall_path(env)
+    env.runto("xyz")
+    arrive(env, "9")
+    assert env.mud == []
+    arrive(env, RECALL)
+    assert env.mud == ["runto xyz"]
+
+
+def test_already_in_recall_sends_at_once(env: Env) -> None:
+    """In the recall room the runto goes to the mud at once, with nothing pending."""
+    with_recall_path(env)
+    env.fake.current = RECALL
+    result = env.runto("xyz")
+    assert result.success
+    assert "sent 'runto xyz'" in result.message[0]
+    assert env.mud == ["runto xyz"]
+    assert env.fake.gotos == []
+    arrive(env, RECALL)
+    assert env.mud == ["runto xyz"]
+
+
+def test_no_path_to_recall_sends_nothing(env: Env) -> None:
+    """No path to recall fails with nothing sent or started."""
+    result = env.runto("xyz")
+    assert not result.success
+    assert "no path to Aylor recall" in result.message[0]
+    assert env.mud == []
+    assert env.fake.gotos == []
+
+
+def test_recall_start_failure_sends_nothing(env: Env) -> None:
+    """A path exists but the start fails: fail, and the arrival sends nothing."""
+    with_recall_path(env)
+    env.fake.goto_result = False
+    result = env.runto("xyz")
+    assert not result.success
+    assert "no path to Aylor recall" in result.message[0]
+    arrive(env, RECALL)
+    assert env.mud == []
+
+
+def test_recall_without_a_current_room(env: Env) -> None:
+    """With no current room nothing is sent or started."""
+    with_recall_path(env)
+    env.fake.current = None
+    result = env.runto("xyz")
+    assert not result.success
+    assert env.mud == []
+    assert env.fake.gotos == []
+
+
+def test_speedwalk_run_api_missing_uses_recall(env: Env) -> None:
+    """Without speedwalk.run the recall trip is used and the API is not called."""
+    with_recall_path(env)
+    assert env.runto("xyz").success
+    assert env.fake.speedwalk_runs == []
+    assert env.fake.gotos == [(RECALL, True, True)]
+
+
+def test_recall_trip_dropped_on_walk_failed(env: Env) -> None:
+    """A walk failure forgets the pending runto."""
+    with_recall_path(env)
+    env.runto("xyz")
+    env.event(env.plugin._eventcb_walk_failed)
+    arrive(env, RECALL)
+    assert env.mud == []
+
+
+def test_recall_trip_dropped_on_disconnect(env: Env) -> None:
+    """A disconnect forgets the pending runto."""
+    with_recall_path(env)
+    env.runto("xyz")
+    env.event(env.plugin._eventcb_disconnect)
+    arrive(env, RECALL)
+    assert env.mud == []
+
+
+def test_recall_trip_dropped_by_a_new_trip(env: Env) -> None:
+    """A new trip to a mapped area drops the pending runto."""
+    with_recall_path(env)
+    env.runto("xyz")
+    env.goto("aylor")
+    arrive(env, RECALL)
+    assert env.mud == []
+
+
+def test_second_mud_trip_sends_only_the_new_one(env: Env) -> None:
+    """A second unmapped trip replaces the first."""
+    with_recall_path(env)
+    env.runto("xyz")
+    env.runto("abc")
+    arrive(env, RECALL)
+    assert env.mud == ["runto abc"]

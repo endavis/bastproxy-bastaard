@@ -39,8 +39,9 @@ The map has to hold the areas and rooms. Import a MUSHclient map with
 
 `gr` is gone: use `goto <room>` or `walk <room>`.
 
-An argument that is neither an area nor a number is sent to the MUD as `runto <argument>`, and so
-is an area the map has no rooms for. A room number the map does not have is reported, and nothing
+An argument that is neither an area nor a number, and an area the map has no rooms for, go to the
+MUD as `runto <argument>` from Aylor recall (room 32418): see
+[when the map has no room for the area](#when-the-map-has-no-room-for-the-area). A room number the map does not have is reported, and nothing
 is sent, because the MUD's `runto` does not take room numbers.
 
 ## How a target is chosen
@@ -61,7 +62,7 @@ For `goto <area>` and `walk <area>` the plugin takes the first step that finds a
 
 The rule applies only when the character is in another area, or in one the map does not know.
 Steps 2 to 6 then pass the room they found through the whole rule, so a portal landing or an
-entrance can still be moved by a clause. If no step finds a room, the plugin sends `runto <area>` to the MUD.
+entrance can still be moved by a clause. If no step finds a room, the plugin goes to Aylor recall and sends `runto <area>` to the MUD there.
 
 A portal may be used when its level and tier requirement is met (`level + 10 * tier` against the
 portal's level, and the tier against its tier) and, for an item portal, the character carries the item (the carried portal list).
@@ -112,7 +113,9 @@ What changed from the Lua plugin:
   `sanctity`, still loads and keeps the target.
 - **Notes.** Only the target area's rooms are searched for a note, and exactly one must match.
   A note on a room outside the area is not found.
-- **No rule, no room.** Where Lua did nothing, the plugin sends the MUD `runto`.
+- **No rule, no room.** Where Lua did nothing, the plugin gets to Aylor recall and sends the MUD
+  `runto` there. The Lua plugin sent `runto` from anywhere; the owner approved the difference on
+  2026-12-10, because the MUD's `runto` only works from recall.
 - **Level check.** A portal is allowed at equal level, as the Aardwolf mapper does.
 
 ## I want to ...
@@ -218,6 +221,26 @@ speedwalk route instead, and report
 Vidblain's hole route, which keeps its own rules. When that API is missing, the map has a path, the
 current room is not known, or the API returns false, nothing changes: the normal start runs.
 
+### when the map has no room for the area
+
+The MUD's own `runto` only works from Aylor recall (room 32418). When the plan has no room for the
+argument, the plugin tries three steps in order:
+
+1. When the Aardwolf mapper offers `plugins.aardwolf.mapper:speedwalk.run` and it takes the area
+   (the area's uid, else the text as typed), the area's speedwalk route is walked, for example
+   `run 2s8e5ne7n12e` for the labyrinth, and nothing is sent to the MUD. You are told
+   `runto: no mapped room for '<arg>'; walking the area's speedwalk route`.
+2. In room 32418 already, `runto <arg>` is sent at once.
+   Otherwise, when the map has a path to 32418, the trip goes there (`goto.start` for `goto`,
+   `runto` and the `go` API's default, `walk.start` for `walk`) and `runto <arg>` is sent on the
+   arrival in 32418, once. You are told
+   `runto: no mapped room for '<arg>'; going to Aylor recall (32418), then sending 'runto <arg>'`.
+3. With no path to 32418, no current room, or a start that fails, nothing is sent and you are told
+   `runto: no mapped room for '<arg>'; no path to Aylor recall`.
+
+Arrivals in other rooms on the way do nothing. The waiting `runto` is forgotten on a disconnect,
+when a mapper walk fails, or when you start another trip.
+
 ### get into Vidblain
 
 Vidblain is entered through a hole in room 11910. A `goto` or `walk` into `vidblain`, `sendhian`,
@@ -248,7 +271,7 @@ the hole, and the route does not need the exit stored.
 
 | API | What it does |
 | :--- | :--- |
-| `plugins.bastaard.runto:go(target, whole=True, noportal=False)` | Do what `goto` (or `walk` with `whole=False`) does for an area keyword or name, or a room number: the same rules, Vidblain hole and `runto <area>` fallback, and the speedwalk fallback when the map has no path. It returns `(success, lines)`, the lines being what the command would show. Other plugins, such as moblookup, move through it. |
+| `plugins.bastaard.runto:go(target, whole=True, noportal=False)` | Do what `goto` (or `walk` with `whole=False`) does for an area keyword or name, or a room number: the same rules, Vidblain hole and the recall `runto <area>` fallback, and the speedwalk fallback when the map has no path. It returns `(success, lines)`, the lines being what the command would show. Other plugins, such as moblookup, move through it. |
 
 ## Design notes
 
