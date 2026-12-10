@@ -46,6 +46,7 @@ SHARED_SKILLS: tuple[str, ...] = (
     "multi-review",
     "multi-adversarial-review",
     "report-template-bug",
+    "port-plugin",
 )
 
 # The marker that means Claude Code is wired in this project. Mirrors

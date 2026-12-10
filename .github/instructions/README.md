@@ -134,7 +134,7 @@ See [`docs/development/ai/rule-files.md`](../../docs/development/ai/rule-files.m
 
 ## Shipped rules
 
-This project ships `typing-branch-narrowing`, `verified-claims` and `portable-tests`, mirrored
+This project ships `typing-branch-narrowing`, `verified-claims`, `portable-tests` and `porting-parity`, mirrored
 across all three agent rule surfaces because every agent in the delegation matrix edits this
 codebase. The checklist body is identical everywhere; only the frontmatter and the loading
 mechanism differ.
