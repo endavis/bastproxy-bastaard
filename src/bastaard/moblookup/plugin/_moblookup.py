@@ -6,18 +6,23 @@ Every move starts from a command the owner types, and goes through runto's ``go`
 from collections.abc import Callable
 from typing import Any
 
+from bastproxy.libs.outputlink import OutputLink, link_line
 from bastproxy.plugins._baseplugin import BasePlugin
 from bastproxy.plugins.core.commands import AddArgument, AddCommand, AddParser, CommandResult
 
 from ..libs import (
     Choice,
+    MobSummary,
     area_keyword,
+    ave_xp,
     choose_room,
     exact_rooms,
-    group_kills,
     kill_room,
+    label_line,
+    merge_summaries,
     pick,
     same_name,
+    stat_line,
 )
 
 MAPPER = "plugins.client.mapper"
@@ -25,6 +30,10 @@ API_RUNTO_GO = "plugins.bastaard.runto:go"
 API_CP_MOBS = "plugins.aardwolf.cp:mobs.left.get"
 API_GQ_MOBS = "plugins.aardwolf.gq:mobs.left.get"
 API_KILLS = "plugins.aardwolf.statdb:mobkills.rooms.get"
+API_SUMMARY = "plugins.aardwolf.statdb:mobkills.summary.get"
+API_HEADER = "plugins.core.commands:output.header.format"
+RUNTO_GOTO_COMMAND = "bastaard.runto.goto"
+NO_AREA = "Unkn"
 API_QUEST = "plugins.aardwolf.quest:target.get"
 API_STRIP = "plugins.core.colors:colorcode.strip"
 API_EXISTS = "libs.api:api.exists"
@@ -180,36 +189,87 @@ class MoblookupPlugin(BasePlugin):
     # commands
 
     @AddCommand()
-    @AddParser(description="list the mobs you killed whose name contains the text")
+    @AddParser(
+        description="list the mobs you killed whose name contains the text; % and _ are wildcards"
+    )
     @AddArgument("name", help="part of a mob name", nargs="+")
     def _command_find(self) -> CommandResult:
         """List killed mobs by part of the name."""
         return self._find(exact=False)
 
     @AddCommand()
-    @AddParser(description="list the mobs you killed with exactly this name")
+    @AddParser(description="list the mobs you killed with exactly this name (case ignored)")
     @AddArgument("name", help="the whole mob name", nargs="+")
     def _command_efind(self) -> CommandResult:
         """List killed mobs by exact name."""
         return self._find(exact=True)
 
+    def _header(self, text: str) -> list[str]:
+        """Return the standard output header lines."""
+        return [str(line) for line in self.api(API_HEADER)(text)]
+
     def _find(self, exact: bool) -> CommandResult:
-        """List the kills of the mobs matching the name, with the rooms."""
-        failure = self._missing(API_KILLS, "the kill list")
+        """List the mobs you killed that match the name: one in full, several as links."""
+        failure = self._missing(API_SUMMARY, "the kill list")
         if failure:
             return failure
-        name = " ".join(self._args().get("name") or []).strip()
+        name = self._plain(" ".join(self._args().get("name") or []))
         if not name:
             return CommandResult(False, [f"{PREFIX} give a mob name"])
-        mobs = group_kills(self.api(API_KILLS)(name, exact=exact))
+        mobs = merge_summaries(self.api(API_SUMMARY)(name, exact=exact))
         if not mobs:
-            return CommandResult(True, [f"{PREFIX} no killed mob matches '{name}'"])
-        lines: list[str] = []
+            return CommandResult(True, ["No mobs found"])
+        if len(mobs) == 1:
+            return CommandResult(True, self._format_mob(mobs[0]))
+        return CommandResult(True, self._format_list(mobs))
+
+    def _area_names(self) -> dict[str, str]:
+        """Return the area names of the map by area keyword."""
+        return {str(a.get("uid")): str(a.get("name")) for a in self._map("area.list")()}
+
+    def _room_line(self, room_id: int, kills: int, areas: dict[str, str]) -> str:
+        """Return the line of a kill room: its id as a link, the area, the room name and kills."""
+        room = self._map("room.get")(str(room_id))
+        area = NO_AREA
+        noun = "kill" if kills == 1 else "kills"
+        extra = f"  {kills} {noun}"
+        if room:
+            area = areas.get(str(room.get("area") or ""), NO_AREA)
+            extra = f"  {room.get('name')}, {kills} {noun}"
+        try:
+            link = OutputLink(str(room_id), RUNTO_GOTO_COMMAND, [str(room_id)])
+        except ValueError:
+            return f"{room_id}  ({area}){extra}"
+        return link_line(link, f"  ({area})", extra)
+
+    def _format_mob(self, mob: MobSummary) -> list[str]:
+        """Return the lines for one mob."""
+        lines = [
+            *self._header("Mob"),
+            f"Name: {mob.name}",
+            "-" * 71,
+            stat_line("Total Killed", mob.kills),
+        ]
+        if mob.levels:
+            lines.append(label_line("Killed at levels") + ", ".join(str(n) for n in mob.levels))
+        lines.append(stat_line("Ave XP", ave_xp(mob.total_xp, mob.xp_kills)))
+        if mob.rooms:
+            lines.append(label_line("Killed in rooms"))
+            areas = self._area_names()
+            lines.extend(self._room_line(room_id, kills, areas) for room_id, kills in mob.rooms)
+        lines.append("")
+        return lines
+
+    def _format_list(self, mobs: list[MobSummary]) -> list[str]:
+        """Return the lines for several mobs: each name a link to its own find."""
+        lines = self._header("The following mobs were found")
+        command = f"{self.plugin_id.removeprefix('plugins.')}.efind"
         for mob in mobs:
-            lines.append(f"{mob.name}: {mob.total} kills")
-            for room_id, kills in mob.rooms:
-                lines.append(f"    {kills:>5}  {self._room_text(room_id)}")
-        return CommandResult(True, lines)
+            try:
+                lines.append(link_line(OutputLink(mob.name, command, [mob.name])))
+            except ValueError:
+                lines.append(mob.name)
+        return lines
 
     @AddCommand()
     @AddParser(description="go to a mob by its name, area and room name")
