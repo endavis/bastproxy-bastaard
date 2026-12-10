@@ -34,8 +34,8 @@ needs one that is not loaded says which API is missing.
 
 | Command | What it does |
 | :--- | :--- |
-| `#bp.bastaard.moblookup.find <name>` | List the mobs you killed whose name contains the text, with the kills and the rooms. |
-| `#bp.bastaard.moblookup.efind <name>` | The same for the exact name (case ignored). |
+| `#bp.bastaard.moblookup.find <name>` | Find the mobs you killed whose name contains the text; `%` stands for any text and `_` for one character. One match shows its total kills, levels, average XP and rooms (each room id is a link, web and MXP clients only); several matches list their names, each a link to `efind`. |
+| `#bp.bastaard.moblookup.efind <name>` | The same for the whole name (case ignored); `%` and `_` match themselves. |
 | `#bp.bastaard.moblookup.goto <mob> [area] [room]` | Go to a mob from its name, an area (keyword or name) and a room name. |
 | `#bp.bastaard.moblookup.cp [n]` | Go to campaign mob `n`; the last one by default. |
 | `#bp.bastaard.moblookup.gq [n]` | Go to global quest mob `n`; the last one by default. |
@@ -87,6 +87,15 @@ apply, as does its `runto <area>` fallback to the MUD.
 #bp.bastaard.moblookup.efind 'a moss gnarl'
 ```
 
+### find mobs with a wildcard
+
+`%` stands for any text and `_` for one character:
+
+```text
+#bp.bastaard.moblookup.find a mo%gnarl
+#bp.bastaard.moblookup.find a moss gnar_
+```
+
 ### go to a mob
 
 ```text
@@ -120,24 +129,39 @@ The `cpm`, `gqm` and `qum` aliases are not created for you. Add them with the al
 
 ## Differences from the original
 
-- No automatic quest walk: nothing moves on its own.
-- Moves go through runto, including its speedwalk fallback.
-- Data comes through APIs (the mapper's area list, statdb, the cp, gq and quest plugins), not
-  the original's databases.
-- The `cpm`, `gqm` and `qum` aliases are not created.
-- `find` and `efind` differ until statdb has an API for what the original reads.
-- A message replaces the original's Lua error for a `0`, negative or empty-list index of `cp`
-  or `gq`, a fractional one, and for missing quest data.
+| Behaviour | Original | Port | Status |
+| :--- | :--- | :--- | :--- |
+| Quest walk | The plugin could walk to the quest target on its own. | Nothing moves on its own; every trip starts from a command you type. (#17) | Approved |
+| Moves | It moved with the mapper's own goto. | Moves go through runto, including its speedwalk fallback. (#17) | Approved |
+| Data | It read the databases of the original plugins. | Data comes through APIs (the mapper's area list, statdb, the cp, gq and quest plugins). (#17) | Approved |
+| Aliases | The `cpm`, `gqm` and `qum` aliases were part of the plugin. | They are not created; add them with the aliases plugin. (#17) | Approved |
+| Bad index | A `0`, negative or empty-list index of `cp` or `gq`, a fractional one, or missing quest data ended in a Lua error. | A message replaces the error. (#17) | Approved |
+| `find` with no name | Printed nothing. | Rejected: `give a mob name`. (owner, 2026-12-10, #17) | Approved |
+| `find` with a colour-only name | Listed every mob. | The colour codes are taken off first, then the name counts as empty. (owner, 2026-12-10, #17) | Approved |
+| Name spacing | The argument text as typed. | The words are joined by one space. (owner, 2026-12-10, #17) | Approved |
+| Name starting with `-` | Taken as part of the name. | argparse takes a word starting with `-` as an option; quote it or put `--` first. (owner, 2026-12-10, #17, with the argparse parsing) | Approved |
+| Database not open | Printed nothing. | `No mobs found`. (owner, 2026-12-10, #17) | Approved |
+| Statdb API missing | It read the database itself. | A failure naming the missing API. (owner, 2026-12-10, #17) | Approved |
+| Level -1 | Shown as 200. | Dropped by the statdb API. (owner, 2026-12-10, #17) | Approved |
+| Rooms 0 and -1 | Listed. | Dropped by the statdb API; their kills stay in the total. (owner, 2026-12-10, #17) | Approved |
+| Per-room detail | A room shows its id and area. | Adds the room name and the kill count. (#17) | Approved |
+| No XP data | Ave XP was NaN. | `n/a`. (#17) | Approved |
+| Wildcards and total | The total counted the kills with no room; `%` and `_` were wildcards of `find`. | Same, through the statdb API. (#17) | Approved |
+| Headers | The header text came from the plugin helper. | The standard output header. (owner, 2026-12-10, #17) | Approved |
+| Colours | The name and area lines were coloured. | Plain text. (owner, 2026-12-10, #17) | Approved |
+| Room link | The room id linked to the go-to-room command. | The id links to `#bp.bastaard.runto.goto <id>`; web and MXP clients only. (owner, 2026-12-10, #17) | Approved |
+| Several matches | The names came in no set order, each an `efind` link. | The names are sorted; each links to `#bp.bastaard.moblookup.efind`; web and MXP clients only. (owner, 2026-12-10, #17) | Approved |
+| Default command | `find` was the default command. | There is no default command. (owner, 2026-12-10, #17) | Approved |
 
 ## Design notes
 
 - **Data through APIs only.** Mobs left come from `plugins.aardwolf.cp:mobs.left.get` and
-  `plugins.aardwolf.gq:mobs.left.get`, the kill rooms from
-  `plugins.aardwolf.statdb:mobkills.rooms.get`, the target from
+  `plugins.aardwolf.gq:mobs.left.get`, `find` and `efind` from `plugins.aardwolf.statdb:mobkills.summary.get`, the kill rooms
+  `goto` uses from `plugins.aardwolf.statdb:mobkills.rooms.get`, the target from
   `plugins.aardwolf.quest:target.get`, and rooms and areas from the core mapper. The plugin
   imports no other plugin and opens no database.
 - **Moves through runto.** It never calls the mapper's `goto.start` or `walk.start`, so runto's
   per-area rules apply. runto gained the `plugins.bastaard.runto:go` API for this, so a room the map has no path to gets runto's speedwalk fallback too.
-- **Pure logic.** The name matching, room choice and kill grouping live in
+- **Pure logic.** The name matching, room choice and kill summaries live in
   `bastaard.moblookup.libs` and import nothing from bastproxy. No decision record is needed: it is
   a plugin port following the existing pattern.

@@ -4,13 +4,17 @@ import pytest
 
 from bastaard.moblookup.libs import (
     Choice,
+    MobSummary,
     area_keyword,
+    ave_xp,
     choose_room,
     exact_rooms,
-    group_kills,
     kill_room,
+    label_line,
+    merge_summaries,
     pick,
     same_name,
+    stat_line,
 )
 
 AREAS = [
@@ -98,18 +102,58 @@ def test_pick_default_clamp_and_errors() -> None:
         pick([], None)
 
 
-def test_group_kills_groups_sorts_and_totals() -> None:
-    """Rows group by mob name, rooms most kills first, mobs by name."""
-    rows = [
-        {"name": "a moss gnarl", "room_id": 5, "kills": 2},
-        {"name": "A Brook Newt", "room_id": 9, "kills": 1},
-        {"name": "A Moss Gnarl", "room_id": 6, "kills": 7},
+def test_merge_summaries_merges_sorts_and_totals() -> None:
+    """Entries merge by ASCII-lower name; numbers add, levels union, rooms by id."""
+    entries = [
+        {
+            "name": "A Moss Gnarl",
+            "kills": 2,
+            "levels": [9],
+            "xp_kills": 1,
+            "total_xp": 4,
+            "rooms": [{"room_id": 6, "kills": 1}, {"room_id": 5, "kills": 1}],
+        },
+        {
+            "name": "a brook newt",
+            "kills": 1,
+            "levels": [],
+            "xp_kills": 0,
+            "total_xp": 0,
+            "rooms": [],
+        },
+        {
+            "name": "a moss gnarl",
+            "kills": 3,
+            "levels": [2, 9],
+            "xp_kills": 2,
+            "total_xp": 6,
+            "rooms": [{"room_id": 6, "kills": 4}],
+        },
     ]
-    mobs = group_kills(rows)
-    assert [mob.name for mob in mobs] == ["A Brook Newt", "a moss gnarl"]
-    assert mobs[1].total == 9
-    assert mobs[1].rooms == [("6", 7), ("5", 2)]
-    assert group_kills([]) == []
+    mobs = merge_summaries(entries)
+    assert [mob.name for mob in mobs] == ["a brook newt", "a moss gnarl"]
+    assert mobs[1] == MobSummary("a moss gnarl", 5, [2, 9], 3, 10, [(5, 1), (6, 5)])
+    assert merge_summaries([]) == []
+
+
+def test_merge_summaries_folds_only_ascii() -> None:
+    """A non-ASCII capital is kept, so two such names do not merge."""
+    mobs = merge_summaries([{"name": "\u00c9a", "kills": 1}, {"name": "\u00e9a", "kills": 1}])
+    assert [mob.name for mob in mobs] == ["\u00c9a", "\u00e9a"]
+
+
+def test_ave_xp() -> None:
+    """The average is 14 significant digits; no XP kills is n/a."""
+    assert ave_xp(101, 2) == "50.5"
+    assert ave_xp(10, 3) == "3.3333333333333"
+    assert ave_xp(9, 3) == "3"
+    assert ave_xp(0, 0) == "n/a"
+
+
+def test_stat_and_label_lines() -> None:
+    """The label pads to 20, the value to 16 plus a tail of spaces."""
+    assert stat_line("Total Killed", 7) == "Total Killed         : 7" + " " * 15 + " " * 3 + " " * 5
+    assert label_line("Killed in rooms") == "Killed in rooms      : "
 
 
 def test_kill_room_most_killed_candidate() -> None:

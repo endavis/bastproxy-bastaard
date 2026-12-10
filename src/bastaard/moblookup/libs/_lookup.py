@@ -105,24 +105,65 @@ def pick[T](items: Sequence[T], number: int | None) -> tuple[int, T]:
     return index, items[index - 1]
 
 
+_ASCII_UPPER = {code: code + 32 for code in range(ord("A"), ord("Z") + 1)}
+
+
+def _ascii_lower(text: object) -> str:
+    """Return the text with only the letters A-Z lower-cased."""
+    return str(text if text is not None else "").translate(_ASCII_UPPER)
+
+
 @dataclass
-class MobKills:
-    """A mob name, its total kills, and its ``(room id, kills)`` pairs, most kills first."""
+class MobSummary:
+    """One mob name (lower-cased) with its kills, levels, XP and ``(room id, kills)`` pairs."""
 
     name: str
-    total: int = 0
-    rooms: list[tuple[str, int]] = field(default_factory=list)
+    kills: int = 0
+    levels: list[int] = field(default_factory=list)
+    xp_kills: int = 0
+    total_xp: int = 0
+    rooms: list[tuple[int, int]] = field(default_factory=list)
 
 
-def group_kills(rows: Iterable[dict[str, Any]]) -> list[MobKills]:
-    """Group ``name``, ``room_id`` and ``kills`` rows by mob name, sorted by name."""
-    grouped: dict[str, MobKills] = {}
-    for row in rows:
-        name = str(row.get("name", ""))
-        mob = grouped.setdefault(_norm(name), MobKills(name))
-        kills = int(row.get("kills", 0))
-        mob.total += kills
-        mob.rooms.append((str(row.get("room_id")), kills))
-    for mob in grouped.values():
-        mob.rooms.sort(key=lambda pair: -pair[1])
-    return sorted(grouped.values(), key=lambda mob: _norm(mob.name))
+def merge_summaries(entries: Iterable[dict[str, Any]]) -> list[MobSummary]:
+    """Merge the summary entries of the kill API by lower-cased name, sorted by name.
+
+    Kills, XP kills, total XP and the kills of a room add up; levels are the sorted union;
+    rooms are in ascending room id order.
+    """
+    merged: dict[str, MobSummary] = {}
+    room_kills: dict[str, dict[int, int]] = {}
+    for entry in entries:
+        name = _ascii_lower(entry.get("name", ""))
+        mob = merged.setdefault(name, MobSummary(name))
+        per_room = room_kills.setdefault(name, {})
+        mob.kills += int(entry.get("kills", 0))
+        mob.xp_kills += int(entry.get("xp_kills", 0))
+        mob.total_xp += int(entry.get("total_xp", 0))
+        for level in entry.get("levels") or []:
+            if int(level) not in mob.levels:
+                mob.levels.append(int(level))
+        for room in entry.get("rooms") or []:
+            room_id = int(room["room_id"])
+            per_room[room_id] = per_room.get(room_id, 0) + int(room.get("kills", 0))
+    for name, mob in merged.items():
+        mob.levels.sort()
+        mob.rooms = sorted(room_kills[name].items())
+    return sorted(merged.values(), key=lambda mob: mob.name)
+
+
+def ave_xp(total: int, count: int) -> str:
+    """Return the average XP of the kills that gave XP, or ``n/a`` when none did."""
+    if count == 0:
+        return "n/a"
+    return f"{total / count:.14g}"
+
+
+def stat_line(label: str, value: object) -> str:
+    """Return a ``label : value`` line with the label and the value padded."""
+    return f"{label:<20} : {value!s:<16}   {'':<5}"
+
+
+def label_line(label: str) -> str:
+    """Return the start of a ``label : `` line that a list follows."""
+    return f"{label:<20} : "

@@ -2,24 +2,30 @@
 
 from ._lookup import (
     Choice,
-    MobKills,
+    MobSummary,
     area_keyword,
+    ave_xp,
     choose_room,
     exact_rooms,
-    group_kills,
     kill_room,
+    label_line,
+    merge_summaries,
     pick,
     same_name,
+    stat_line,
 )
 
 __all__ = [
     "Choice",
-    "MobKills",
+    "MobSummary",
     "area_keyword",
+    "ave_xp",
     "choose_room",
     "exact_rooms",
-    "group_kills",
     "kill_room",
+    "label_line",
+    "merge_summaries",
     "pick",
     "same_name",
+    "stat_line",
 ]

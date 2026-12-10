@@ -1,6 +1,7 @@
 """Tests for the moblookup plugin, with a stubbed API."""
 
 import ast
+import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -11,6 +12,7 @@ import pytest
 import bastaard
 
 if TYPE_CHECKING:
+    from bastproxy.libs.outputlink import LinkAnchor
     from bastproxy.plugins.core.commands import CommandResult
 
     from bastaard.moblookup.plugin._moblookup import MoblookupPlugin
@@ -20,6 +22,8 @@ MAPPER = "plugins.client.mapper"
 CP = "plugins.aardwolf.cp:mobs.left.get"
 GQ = "plugins.aardwolf.gq:mobs.left.get"
 KILLS = "plugins.aardwolf.statdb:mobkills.rooms.get"
+SUMMARY = "plugins.aardwolf.statdb:mobkills.summary.get"
+HEADER = "plugins.core.commands:output.header.format"
 QUEST = "plugins.aardwolf.quest:target.get"
 RUNTO = "plugins.bastaard.runto:go"
 ROOT = Path(bastaard.__file__).resolve().parent / "moblookup"
@@ -50,6 +54,9 @@ class FakeApi:
         self.go_calls: list[str] = []
         self.go_result: tuple[bool, list[str]] = (True, ["runto: going"])
         self.kill_calls: list[tuple[str, bool]] = []
+        self.summaries: list[dict[str, Any]] = []
+        self.summary_calls: list[tuple[str, bool]] = []
+        self.strip: Callable[[str], str] = lambda text: text
         self.args: dict[str, Any] = {}
         self.all_calls: list[str] = []
 
@@ -59,7 +66,9 @@ class FakeApi:
         table: dict[str, Callable[..., Any]] = {
             "plugins.core.commands:command.current.args.get": lambda: self.args,
             "libs.api:api.exists": lambda n: n not in self.missing,
-            "plugins.core.colors:colorcode.strip": lambda text: text,
+            "plugins.core.colors:colorcode.strip": lambda text: self.strip(text),
+            HEADER: lambda text: [f"== {text} =="],
+            SUMMARY: self._summary,
             f"{MAPPER}:area.list": lambda: self.areas,
             f"{MAPPER}:room.get": self._room_get,
             f"{MAPPER}:room.list": self._room_list,
@@ -93,6 +102,12 @@ class FakeApi:
         if exact:
             return [row for row in self.kills if row["name"].lower() == name.lower()]
         return [row for row in self.kills if name.lower() in row["name"].lower()]
+
+    def _summary(self, name: str, exact: bool = False) -> list[dict[str, Any]]:
+        self.summary_calls.append((name, exact))
+        body = "".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in name)
+        pattern = re.compile(body if exact else f".*{body}.*", re.IGNORECASE | re.DOTALL)
+        return [row for row in self.summaries if pattern.fullmatch(row["name"])]
 
 
 class Env:
@@ -582,40 +597,211 @@ def test_qu_api_missing(env: Env) -> None:
 # find and efind
 
 
-def test_find_partial(env: Env) -> None:
-    """find lists mobs by part of the name with kills and rooms."""
-    env.fake.kills = [
-        {"name": "a moss gnarl", "room_id": 10, "kills": 4},
-        {"name": "a moss gnarl", "room_id": 77, "kills": 1},
-        {"name": "a brook newt", "room_id": 20, "kills": 2},
+def _entry(name: str, **fields: object) -> dict[str, Any]:
+    """Return a summary entry of the kill API; the fields override the defaults."""
+    entry: dict[str, Any] = {
+        "name": name,
+        "kills": 1,
+        "levels": [],
+        "xp_kills": 0,
+        "total_xp": 0,
+        "rooms": [],
+    }
+    entry.update(fields)
+    return entry
+
+
+def _linked(line: str) -> "tuple[LinkAnchor, ...]":
+    """Return the links of an output line (none for a plain string)."""
+    links: tuple[LinkAnchor, ...] = getattr(line, "links", ())
+    return links
+
+
+def test_find_single_match_lines(env: Env) -> None:
+    """One match shows the header, the name, dashes and the stats, rooms with their links."""
+    env.fake.summaries = [
+        _entry(
+            "a moss gnarl",
+            kills=7,
+            levels=[30, 12],
+            xp_kills=2,
+            total_xp=101,
+            rooms=[{"room_id": 11, "kills": 1}, {"room_id": 10, "kills": 5}],
+        )
     ]
     result = env.run(env.plugin._command_find, name=["moss"])
-    out = text(result)
-    assert "a moss gnarl: 5 kills" in out
-    assert "room 10 (A Quiet Glade, The Mossy Wood)" in out
-    assert "room 77 (not in the map)" in out
-    assert "newt" not in out
-    assert env.fake.kill_calls == [("moss", False)]
+    lines = list(result.message)
+    assert result.success
+    assert lines[:3] == ["== Mob ==", "Name: a moss gnarl", "-" * 71]
+    assert lines[3] == "Total Killed         : 7" + " " * 23
+    assert lines[4] == "Killed at levels     : 12, 30"
+    assert lines[5] == "Ave XP               : 50.5" + " " * 20
+    assert lines[6] == "Killed in rooms      : "
+    assert lines[7] == "10  (The Mossy Wood)  A Quiet Glade, 5 kills"
+    assert lines[8] == "11  (The Mossy Wood)  A Quiet Glade, 1 kill"
+    assert lines[9] == ""
+    assert len(lines) == 10
+    assert env.fake.summary_calls == [("moss", False)]
+
+
+def test_find_room_links_run_goto(env: Env) -> None:
+    """A room id is a link to the runto goto command with the id as its argument."""
+    env.fake.summaries = [_entry("a gnarl", rooms=[{"room_id": 10, "kills": 1}])]
+    lines = list(env.run(env.plugin._command_find, name=["gnarl"]).message)
+    anchors = _linked(lines[6])
+    assert len(anchors) == 1
+    assert anchors[0].text == "10"
+    assert anchors[0].command == "bastaard.runto.goto"
+    assert anchors[0].args == ("10",)
+
+
+def test_find_several_matches_are_efind_links(env: Env) -> None:
+    """Several matches list the sorted names, each a link to efind."""
+    env.fake.summaries = [_entry("a newt"), _entry("a gnarl"), _entry("a bat")]
+    result = env.run(env.plugin._command_find, name=["a"])
+    lines = list(result.message)
+    assert lines == ["== The following mobs were found ==", "a bat", "a gnarl", "a newt"]
+    anchors = _linked(lines[2])
+    assert anchors[0].command == "bastaard.moblookup.efind"
+    assert anchors[0].args == ("a gnarl",)
+
+
+def test_find_no_match(env: Env) -> None:
+    """No match shows an empty header and No mobs found."""
+    result = env.run(env.plugin._command_find, name=["zzz"])
+    assert result.success
+    assert list(result.message) == ["==  ==", "No mobs found"]
+
+
+@pytest.mark.parametrize(("typed", "found"), [("a mo%gnarl", True), ("a mos_ gnarl", True)])
+def test_find_wildcards_reach_the_api(env: Env, typed: str, found: bool) -> None:
+    """The % and _ wildcards are passed to the API as typed."""
+    env.fake.summaries = [_entry("a moss gnarl")]
+    result = env.run(env.plugin._command_find, name=typed.split(" "))
+    assert env.fake.summary_calls == [(typed, False)]
+    assert ("Name: a moss gnarl" in text(result)) is found
 
 
 def test_efind_exact(env: Env) -> None:
-    """efind asks for the exact name."""
-    env.fake.kills = [{"name": "a moss gnarl", "room_id": 10, "kills": 4}]
+    """efind asks for the exact name and does not match a part."""
+    env.fake.summaries = [_entry("a moss gnarl"), _entry("a moss gnarl chief")]
     out = text(env.run(env.plugin._command_efind, name=["A", "Moss", "Gnarl"]))
-    assert "a moss gnarl: 4 kills" in out
-    assert env.fake.kill_calls == [("A Moss Gnarl", True)]
+    assert "Name: a moss gnarl\n" in out
+    assert "chief" not in out
+    assert env.fake.summary_calls == [("A Moss Gnarl", True)]
 
 
-def test_find_none(env: Env) -> None:
-    """No match is a plain line."""
-    result = env.run(env.plugin._command_find, name=["zzz"])
-    assert result.success
-    assert "no killed mob matches 'zzz'" in text(result)
+def test_find_merges_case_and_lower_cases(env: Env) -> None:
+    """Entries that differ only in case are one mob, shown lower-cased with summed numbers."""
+    env.fake.summaries = [
+        _entry(
+            "A Moss GNARL",
+            kills=2,
+            levels=[5],
+            xp_kills=1,
+            total_xp=10,
+            rooms=[{"room_id": 10, "kills": 2}],
+        ),
+        _entry(
+            "a moss gnarl",
+            kills=3,
+            levels=[5, 3],
+            xp_kills=1,
+            total_xp=30,
+            rooms=[{"room_id": 10, "kills": 3}],
+        ),
+    ]
+    lines = list(env.run(env.plugin._command_find, name=["gnarl"]).message)
+    assert lines[1] == "Name: a moss gnarl"
+    assert lines[3].startswith("Total Killed         : 5 ")
+    assert lines[4] == "Killed at levels     : 3, 5"
+    assert lines[5].startswith("Ave XP               : 20 ")
+    assert lines[7] == "10  (The Mossy Wood)  A Quiet Glade, 5 kills"
+
+
+def test_find_ave_xp_na_without_xp(env: Env) -> None:
+    """With no kill that gave XP the average is n/a."""
+    env.fake.summaries = [_entry("a gnarl", kills=4)]
+    lines = list(env.run(env.plugin._command_find, name=["gnarl"]).message)
+    assert lines[3].startswith("Ave XP") or lines[4].startswith("Ave XP")
+    assert "n/a" in text(env.run(env.plugin._command_find, name=["gnarl"]))
+
+
+def test_find_no_levels_or_rooms_omits_those_lines(env: Env) -> None:
+    """A mob with no levels and no rooms has neither of the two labels."""
+    env.fake.summaries = [_entry("a gnarl", kills=3)]
+    out = text(env.run(env.plugin._command_find, name=["gnarl"]))
+    assert "Killed at levels" not in out
+    assert "Killed in rooms" not in out
+    assert "Total Killed         : 3 " in out
+
+
+def test_find_unmapped_room_and_area_are_unkn(env: Env) -> None:
+    """A room not in the map, or whose area is not listed, shows Unkn."""
+    env.fake.rooms["95"] = {"name": "Lost Cave", "area": "gone"}
+    env.fake.summaries = [
+        _entry(
+            "a gnarl",
+            kills=4,
+            rooms=[{"room_id": 77, "kills": 1}, {"room_id": 95, "kills": 3}],
+        )
+    ]
+    lines = list(env.run(env.plugin._command_find, name=["gnarl"]).message)
+    assert lines[6] == "77  (Unkn)  1 kill"
+    assert lines[7] == "95  (Unkn)  Lost Cave, 3 kills"
+
+
+def test_find_rooms_sorted_by_id(env: Env) -> None:
+    """Rooms come in ascending room id order, by number, not by kills or text."""
+    env.fake.summaries = [
+        _entry(
+            "a gnarl",
+            kills=3,
+            rooms=[
+                {"room_id": 100, "kills": 9},
+                {"room_id": 20, "kills": 1},
+                {"room_id": 9, "kills": 2},
+            ],
+        )
+    ]
+    lines = list(env.run(env.plugin._command_find, name=["gnarl"]).message)
+    assert [line.split()[0] for line in lines[6:9]] == ["9", "20", "100"]
+
+
+def test_find_kills_without_room_count_in_the_total(env: Env) -> None:
+    """The total is the API kills, rooms or not."""
+    env.fake.summaries = [_entry("a gnarl", kills=9, rooms=[{"room_id": 10, "kills": 2}])]
+    assert "Total Killed         : 9 " in text(env.run(env.plugin._command_find, name=["gnarl"]))
+
+
+def test_find_strips_colour_from_the_name(env: Env) -> None:
+    """Colour codes are taken off the typed name before the lookup."""
+    env.fake.strip = lambda value: value.replace("{c}", "").strip()
+    env.fake.summaries = [_entry("a gnarl")]
+    env.run(env.plugin._command_find, name=["{c}gnarl"])
+    assert env.fake.summary_calls == [("gnarl", False)]
+
+
+@pytest.mark.parametrize("words", [[], [""], ["{c}"]])
+def test_find_empty_name(env: Env, words: list[str]) -> None:
+    """No name, or one that is only colour codes, is refused and the API is not asked."""
+    env.fake.strip = lambda value: value.replace("{c}", "").strip()
+    result = env.run(env.plugin._command_find, name=words)
+    assert not result.success
+    assert "give a mob name" in text(result)
+    assert env.fake.summary_calls == []
 
 
 def test_find_statdb_missing(env: Env) -> None:
-    """A missing statdb gives a clear line."""
-    env.fake.missing.add(KILLS)
+    """A missing summary API gives a clear line naming it."""
+    env.fake.missing.add(SUMMARY)
     result = env.run(env.plugin._command_find, name=["moss"])
     assert not result.success
-    assert KILLS in text(result)
+    assert SUMMARY in text(result)
+
+
+def test_find_falls_back_to_text_when_a_link_is_refused(env: Env) -> None:
+    """A name a link cannot carry is still listed as plain text."""
+    env.fake.summaries = [_entry("a\nb"), _entry("a gnarl")]
+    lines = list(env.run(env.plugin._command_find, name=["a"]).message)
+    assert "a\nb" in lines
