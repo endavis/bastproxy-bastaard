@@ -667,10 +667,11 @@ def test_find_several_matches_are_efind_links(env: Env) -> None:
 
 
 def test_find_no_match(env: Env) -> None:
-    """No match shows an empty header and No mobs found."""
+    """No match prints no header box, only No mobs found."""
     result = env.run(env.plugin._command_find, name=["zzz"])
     assert result.success
-    assert list(result.message) == ["==  ==", "No mobs found"]
+    assert list(result.message) == ["No mobs found"]
+    assert not any("==" in line for line in result.message)
 
 
 @pytest.mark.parametrize(("typed", "found"), [("a mo%gnarl", True), ("a mos_ gnarl", True)])

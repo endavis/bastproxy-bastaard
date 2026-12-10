@@ -218,7 +218,7 @@ class MoblookupPlugin(BasePlugin):
             return CommandResult(False, [f"{PREFIX} give a mob name"])
         mobs = merge_summaries(self.api(API_SUMMARY)(name, exact=exact))
         if not mobs:
-            return CommandResult(True, [*self._header(""), "No mobs found"])
+            return CommandResult(True, ["No mobs found"])
         if len(mobs) == 1:
             return CommandResult(True, self._format_mob(mobs[0]))
         return CommandResult(True, self._format_list(mobs))

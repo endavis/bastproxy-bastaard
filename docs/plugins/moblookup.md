@@ -141,6 +141,7 @@ The `cpm`, `gqm` and `qum` aliases are not created for you. Add them with the al
 | Name spacing | The argument text as typed. | The words are joined by one space. (owner, 2026-12-10, #17) | Approved |
 | Name starting with `-` | Taken as part of the name. | argparse takes a word starting with `-` as an option; quote it or put `--` first. (owner, 2026-12-10, #17, with the argparse parsing) | Approved |
 | Database not open | Printed nothing. | `No mobs found`. (owner, 2026-12-10, #17) | Approved |
+| No match | An empty plugin header, then `No mobs found`. | No header, only `No mobs found`. (owner, 2026-12-10, #17) | Approved |
 | Statdb API missing | It read the database itself. | A failure naming the missing API. (owner, 2026-12-10, #17) | Approved |
 | Level -1 | Shown as 200. | Dropped by the statdb API. (owner, 2026-12-10, #17) | Approved |
 | Rooms 0 and -1 | Listed. | Dropped by the statdb API; their kills stay in the total. (owner, 2026-12-10, #17) | Approved |
