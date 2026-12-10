@@ -8,7 +8,6 @@ from ._rules import (
     Clause,
     RuleError,
     apply_rule,
-    area_entry,
     canonical,
     parse_rules,
     parse_startrooms,
@@ -21,6 +20,7 @@ from ._target import (
     ANYWHERE,
     DEFAULT_LEVEL,
     DEFAULT_TIER,
+    NOPORTAL_WORD,
     TIER_LEVELS,
     MapView,
     Plan,
@@ -31,6 +31,7 @@ from ._target import (
     resolve,
     resolve_area,
     resolve_room,
+    strip_nop,
 )
 from ._vidblain import (
     HOLE_COMMAND,
@@ -47,6 +48,7 @@ __all__ = [
     "DEFAULT_TIER",
     "HOLE_COMMAND",
     "HOLE_ROOM",
+    "NOPORTAL_WORD",
     "SETTING_RULES",
     "SETTING_STARTROOMS",
     "TIER_LEVELS",
@@ -56,7 +58,6 @@ __all__ = [
     "Plan",
     "RuleError",
     "apply_rule",
-    "area_entry",
     "canonical",
     "find_area",
     "int_or",
@@ -72,4 +73,5 @@ __all__ = [
     "rules_text",
     "startrooms_problem",
     "startrooms_text",
+    "strip_nop",
 ]

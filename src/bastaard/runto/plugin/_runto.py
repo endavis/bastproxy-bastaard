@@ -41,6 +41,7 @@ from ..libs import (
     rules_text,
     startrooms_problem,
     startrooms_text,
+    strip_nop,
 )
 
 MAPPER = "plugins.client.mapper"
@@ -102,10 +103,11 @@ class _ApiMap(MapView):
         rooms: list[dict[str, Any]] = self._map("room.list")(area=area)
         return [str(room["uid"]) for room in rooms]
 
-    def note(self, uid: str) -> str | None:
-        """Return the note of a room, or None."""
-        result: str | None = self._map("room.note.get")(uid)
-        return result
+    def note_rooms(self, text: str) -> list[str]:
+        """Return the uids of every mapped room whose note equals the text exactly."""
+        rooms: list[dict[str, Any]] = self._map("room.list")()
+        get = self._map("room.note.get")
+        return [str(room["uid"]) for room in rooms if get(str(room["uid"])) == text]
 
     def portals(self) -> list[dict[str, Any]]:
         """Return the exits that leave from ``*``."""
@@ -395,7 +397,8 @@ class RuntoPlugin(BasePlugin):
     def _run(self, whole: bool) -> CommandResult:
         """Run goto, walk or runto with the arguments of the running command."""
         args = self._args()
-        return self._go(" ".join(args.get("target") or []), bool(args.get("noportal")), whole)
+        words, nop = strip_nop(list(args.get("target") or []))
+        return self._go(" ".join(words), bool(args.get("noportal")) or nop, whole)
 
     @AddCommand()
     @AddParser(description="send the whole path to an area or a room, or send runto to the mud")
@@ -403,7 +406,10 @@ class RuntoPlugin(BasePlugin):
     @AddArgument(
         "-n",
         "--noportal",
-        help="do not pick a portal landing room for an area",
+        help=(
+            "do not pick a portal landing room for an area "
+            "(or add the word nop before or after the target)"
+        ),
         action="store_true",
     )
     def _command_goto(self) -> CommandResult:
@@ -416,7 +422,10 @@ class RuntoPlugin(BasePlugin):
     @AddArgument(
         "-n",
         "--noportal",
-        help="do not pick a portal landing room for an area",
+        help=(
+            "do not pick a portal landing room for an area "
+            "(or add the word nop before or after the target)"
+        ),
         action="store_true",
     )
     def _command_walk(self) -> CommandResult:
@@ -429,7 +438,10 @@ class RuntoPlugin(BasePlugin):
     @AddArgument(
         "-n",
         "--noportal",
-        help="do not pick a portal landing room for an area",
+        help=(
+            "do not pick a portal landing room for an area "
+            "(or add the word nop before or after the target)"
+        ),
         action="store_true",
     )
     def _command_runto(self) -> CommandResult:

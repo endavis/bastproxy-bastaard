@@ -12,7 +12,6 @@ from bastaard.runto.libs import (
     Clause,
     RuleError,
     apply_rule,
-    area_entry,
     canonical,
     parse_rules,
     parse_startrooms,
@@ -97,20 +96,8 @@ def test_legacy_item_only_rule_is_a_no_op() -> None:
     """A saved rule with an item and a null go still loads and keeps the target."""
     legacy = parse_rules({"madeup": [{"item": "A Made Up Wing", "go": None}]})
     owns = owning("A Made Up Wing")
-    assert area_entry(legacy["madeup"], owns) is None
     assert apply_rule(legacy["madeup"], "77", owns) == "77"
     assert apply_rule(legacy["madeup"], "77", NONE) == "77"
-
-
-def test_area_entry() -> None:
-    """The first matching unbounded clause decides; bounded clauses do not count."""
-    assert area_entry(RULES["tirna"], NONE) == "20147"
-    assert area_entry(RULES["ruins"], NONE) == "16805"
-    assert area_entry(RULES["ruins"], owning("A Crystal Shard")) == "16818"
-    assert area_entry(RULES["sahuagin"], NONE) is None
-    assert area_entry([Clause(item="A Made Up Wing", go=None)], owning("A Made Up Wing")) is None
-    assert area_entry([Clause(go=None)], NONE) is None
-    assert area_entry([], NONE) is None
 
 
 def test_non_numeric_uid_matches_only_unbounded() -> None:

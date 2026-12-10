@@ -264,14 +264,6 @@ def _matches(clause: Clause, uid: str, owns: Callable[[str], bool]) -> bool:
     return clause.item is None or owns(clause.item)
 
 
-def area_entry(clauses: list[Clause], owns: Callable[[str], bool]) -> str | None:
-    """Return the room of the first matching unbounded clause, or None to keep the target."""
-    for clause in clauses:
-        if clause.unbounded and _matches(clause, "", owns):
-            return None if clause.go is None else str(clause.go)
-    return None
-
-
 def apply_rule(clauses: list[Clause], uid: str, owns: Callable[[str], bool]) -> str:
     """Return the room to walk to for a target room: the first matching clause wins."""
     for clause in clauses:
