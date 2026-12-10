@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from bastaard.runto.libs import (
+    DEFAULT_RULES,
     VIDBLAIN_AREAS,
     Clause,
     MapView,
@@ -18,6 +19,7 @@ from bastaard.runto.libs import (
     resolve,
     resolve_area,
     resolve_room,
+    strip_nop,
 )
 
 AREAS = [
@@ -36,7 +38,7 @@ class FakeMap(MapView):
 
     def __init__(self) -> None:
         self.rooms: dict[str, str] = {
-            "9": "aylor",
+            "1": "aylor",
             "10": "aylor",
             "150": "horath",
             "647": "cougarian",
@@ -51,18 +53,25 @@ class FakeMap(MapView):
         self.serials: set[int] = set()
         self.entrance_rooms: dict[str, list[str]] = {}
         self.costs: dict[tuple[str, str], float] = {}
+        self.names: dict[str, str | None] = {}
+        self.areas_list: list[dict[str, Any]] = AREAS
 
     def areas(self) -> list[dict[str, Any]]:
-        return AREAS
+        return self.areas_list
 
     def room(self, uid: str) -> dict[str, Any] | None:
-        return {"uid": uid, "area": self.rooms[uid]} if uid in self.rooms else None
+        if uid not in self.rooms:
+            return None
+        found: dict[str, Any] = {"uid": uid, "area": self.rooms[uid]}
+        if uid in self.names:
+            found["name"] = self.names[uid]
+        return found
 
     def rooms_in(self, area: str) -> list[str]:
         return [uid for uid, a in self.rooms.items() if a == area]
 
-    def note(self, uid: str) -> str | None:
-        return self.notes.get(uid)
+    def note_rooms(self, text: str) -> list[str]:
+        return [uid for uid, note in self.notes.items() if note == text]
 
     def portals(self) -> list[dict[str, Any]]:
         return self.exits
@@ -137,9 +146,11 @@ def test_int_or() -> None:
 
 
 def test_lowest_room_when_nothing_else_applies() -> None:
-    """Step 5: the lowest numeric uid."""
-    plan = go(FakeMap(), "aylor")
-    assert plan == Plan("walk", "9", "aylor", "lowest")
+    """Step 5: the lowest uid in text order, so 100 comes before 99."""
+    view = FakeMap()
+    view.rooms = {"99": "aylor", "100": "aylor", "5": "outside"}
+    assert go(view, "aylor") == Plan("walk", "100", "aylor", "lowest")
+    assert go(FakeMap(), "aylor") == Plan("walk", "1", "aylor", "lowest")
 
 
 def test_entrance_beats_lowest() -> None:
@@ -192,18 +203,19 @@ def test_no_entrance_falls_back_to_lowest() -> None:
 
 
 def test_rule_portal_note_start_beat_entrance() -> None:
-    """Rules, portals, notes and start rooms still win over the entrance."""
+    """Portals, notes and start rooms still win over the entrance; a rule only moves the room."""
     view = FakeMap()
     view.entrance_rooms["aylor"] = ["10"]
-    assert go(view, "aylor", startrooms={"aylor": 9}).target == "9"
-    view.notes["9"] = "aylor"
+    assert go(view, "aylor", startrooms={"aylor": 1}).target == "1"
+    view.notes["1"] = "aylor"
     assert go(view, "aylor").via == "note"
     view.notes.clear()
-    view.exits = [portal("9")]
+    view.exits = [portal("1")]
     assert go(view, "aylor").via == "portal"
     assert go(view, "aylor", noportal=True).via == "entrance"
-    rules = parse_rules({"aylor": [{"go": 9}]})
-    assert go(view, "aylor", rules=rules).via == "rule"
+    rules = parse_rules({"aylor": [{"go": 1}]})
+    plan = go(view, "aylor", rules=rules)
+    assert (plan.target, plan.via) == ("1", "portal")
 
 
 def test_rule_applies_to_the_entrance_outside_the_area() -> None:
@@ -223,10 +235,10 @@ def test_start_room_beats_lowest() -> None:
 
 
 def test_note_beats_start_room() -> None:
-    """Step 3: the one room whose note is the keyword, ignoring case and spaces."""
+    """Step 3: the one room whose note is exactly the keyword."""
     view = FakeMap()
-    view.notes["10"] = "  AYLOR "
-    plan = go(view, "aylor", startrooms={"aylor": 9})
+    view.notes["10"] = "aylor"
+    plan = go(view, "aylor", startrooms={"aylor": 1})
     assert (plan.target, plan.via) == ("10", "note")
 
 
@@ -234,39 +246,40 @@ def test_two_notes_skip_the_step() -> None:
     """Two rooms with the keyword note are ambiguous."""
     view = FakeMap()
     view.notes["10"] = "aylor"
-    view.notes["9"] = "aylor"
+    view.notes["1"] = "aylor"
     assert go(view, "aylor", startrooms={"aylor": 10}).via == "start"
 
 
-def test_note_in_another_area_is_not_used() -> None:
-    """Only the area's own rooms are searched."""
+def test_note_in_another_area_is_used() -> None:
+    """The whole map is searched, not only the area's rooms."""
     view = FakeMap()
     view.notes["150"] = "aylor"
-    assert go(view, "aylor").via == "lowest"
+    plan = go(view, "aylor")
+    assert (plan.target, plan.via) == ("150", "note")
 
 
 def test_portal_beats_note() -> None:
     """Step 2: an allowed portal into the area."""
     view = FakeMap()
-    view.notes["9"] = "aylor"
+    view.notes["1"] = "aylor"
     view.exits = [portal("10")]
     plan = go(view, "aylor")
     assert (plan.target, plan.via) == ("10", "portal")
 
 
-def test_rule_entry_beats_portal() -> None:
-    """Step 1: the rule's unbounded clause."""
+def test_rule_redirects_the_portal_landing() -> None:
+    """A rule moves the chosen room; the step that chose it stays the via."""
     view = FakeMap()
     view.exits = [portal("10")]
-    rules = parse_rules({"aylor": [{"go": 9}]})
+    rules = parse_rules({"aylor": [{"go": 1}]})
     plan = go(view, "aylor", rules=rules)
-    assert (plan.target, plan.via) == ("9", "rule")
+    assert (plan.target, plan.via) == ("1", "portal")
 
 
 def test_rules_skipped_in_the_same_area() -> None:
     """The rule does not apply when the character is already in the area."""
     rules = parse_rules({"aylor": [{"go": 10}]})
-    assert go(FakeMap(), "aylor", rules=rules, current="9").target == "9"
+    assert go(FakeMap(), "aylor", rules=rules, current="1").target == "1"
     assert go(FakeMap(), "aylor", rules=rules, current="5").target == "10"
     assert go(FakeMap(), "aylor", rules=rules, current=None).target == "10"
 
@@ -312,22 +325,22 @@ def test_portal_filters_in_resolve() -> None:
     view.exits = [
         portal("10", requirement={"level": 200, "tier": 0}),
         portal("150"),
-        portal("9", requirement={"level": 1, "tier": 0, "serial": 3}),
+        portal("1", requirement={"level": 1, "tier": 0, "serial": 3}),
     ]
     assert go(view, "aylor").via == "lowest"
     view.serials.add(3)
     plan = go(view, "aylor")
-    assert (plan.target, plan.via) == ("9", "portal")
-    assert go(view, "aylor", level=201).target == "9"
+    assert (plan.target, plan.via) == ("1", "portal")
+    assert go(view, "aylor", level=201).target == "1"
 
 
 def test_portal_ties() -> None:
     """The lower cost wins, then the lower uid."""
     view = FakeMap()
-    view.exits = [portal("10", cost=1), portal("9", cost=5)]
+    view.exits = [portal("10", cost=1), portal("1", cost=5)]
     assert go(view, "aylor").target == "10"
-    view.exits = [portal("10", cost=2), portal("9", cost=2)]
-    assert go(view, "aylor").target == "9"
+    view.exits = [portal("10", cost=2), portal("1", cost=2)]
+    assert go(view, "aylor").target == "1"
 
 
 def test_noportal() -> None:
@@ -335,7 +348,7 @@ def test_noportal() -> None:
     view = FakeMap()
     view.exits = [portal("10")]
     plan = go(view, "aylor", noportal=True)
-    assert (plan.target, plan.via) == ("9", "lowest")
+    assert (plan.target, plan.via) == ("1", "lowest")
 
 
 def test_area_without_rooms_goes_to_the_mud() -> None:
@@ -351,8 +364,8 @@ def test_room_targets() -> None:
     assert go(FakeMap(), "700", rules=rules).target == "14316"
     assert go(FakeMap(), "700", rules=rules, current="647").target == "700"
     assert go(FakeMap(), "99999") == Plan("missing", "99999")
-    assert go(FakeMap(), "9", current="9").action == "here"
-    assert go(FakeMap(), "9", noportal=True) == go(FakeMap(), "9")
+    assert go(FakeMap(), "1", current="1").action == "here"
+    assert go(FakeMap(), "1", noportal=True) == go(FakeMap(), "1")
 
 
 def test_resolve_room_directly() -> None:
@@ -372,7 +385,7 @@ def test_other_text_goes_to_the_mud() -> None:
 
 def test_resolve_area_here() -> None:
     """The current room as the chosen room means already there."""
-    assert go(FakeMap(), "aylor", current="9").action == "here"
+    assert go(FakeMap(), "aylor", current="1").action == "here"
     assert go(FakeMap(), "aylor", current="10").action == "walk"
     assert go(FakeMap(), "aylor", current="5", startrooms={"aylor": 5}).action == "here"
 
@@ -389,7 +402,7 @@ def test_resolve_area_direct() -> None:
         level=1,
         tier=0,
     )
-    assert plan.target == "9"
+    assert plan.target == "1"
 
 
 def test_owns_is_asked_once_per_item() -> None:
@@ -420,3 +433,203 @@ def test_needs_hole() -> None:
     assert not needs_hole("sendhian", "vidblain")
     assert not needs_hole("aylor", "horath")
     assert not needs_hole(None, "horath")
+
+
+# rules judge the chosen room
+
+ZRULE = {"aylor": [{"to": 500, "go": None}, {"from": 600, "to": 610, "go": None}, {"go": 500}]}
+
+
+def zarea_map() -> FakeMap:
+    """Return a map where aylor has rooms 480, 520 and 605."""
+    view = FakeMap()
+    view.rooms = {"480": "aylor", "520": "aylor", "605": "aylor", "5": "outside"}
+    return view
+
+
+@pytest.mark.parametrize(("landing", "target"), [("480", "480"), ("605", "605"), ("520", "500")])
+def test_rule_judges_the_portal_landing(landing: str, target: str) -> None:
+    """A landing in a keep range is kept; one outside every range is redirected."""
+    view = zarea_map()
+    view.exits = [portal(landing)]
+    plan = go(view, "aylor", rules=parse_rules(ZRULE))
+    assert (plan.target, plan.via) == (target, "portal")
+
+
+def test_rule_not_applied_in_the_chosen_rooms_area() -> None:
+    """The character already in the chosen room's area keeps the chosen room."""
+    view = zarea_map()
+    view.exits = [portal("520")]
+    rules = parse_rules(ZRULE)
+    assert go(view, "aylor", rules=rules, current="480").target == "520"
+    assert go(view, "aylor", rules=rules, current=None).target == "500"
+
+
+@pytest.mark.parametrize("step", ["start", "note", "lowest"])
+def test_fixed_redirect_moves_every_step(step: str) -> None:
+    """A fixed redirect moves a start-room, note or lowest choice."""
+    view = FakeMap()
+    rules = parse_rules({"aylor": [{"go": 700}]})
+    startrooms = {"aylor": 10} if step == "start" else {}
+    if step == "note":
+        view.notes["10"] = "aylor"
+    plan = go(view, "aylor", rules=rules, startrooms=startrooms)
+    assert (plan.target, plan.via) == ("700", step)
+
+
+def test_rule_is_the_chosen_rooms_area() -> None:
+    """A note room in another area is judged by that area's rule, not the target's."""
+    view = FakeMap()
+    view.notes["150"] = "aylor"
+    rules = parse_rules({"aylor": [{"go": 700}], "horath": [{"to": 200, "go": None}, {"go": 112}]})
+    plan = go(view, "aylor", rules=rules)
+    assert (plan.target, plan.area, plan.via) == ("150", "horath", "note")
+    rules = parse_rules({"aylor": [{"go": 700}], "horath": [{"go": 112}]})
+    plan = go(view, "aylor", rules=rules)
+    assert (plan.target, plan.area) == ("112", "horath")
+
+
+def test_default_fortress_rule_judges_the_landing() -> None:
+    """The default fortress rule keeps a landing in its range and moves the others."""
+    view = FakeMap()
+    view.rooms = {"31840": "fortress", "31860": "fortress", "5": "outside"}
+    view.areas_list = [{"uid": "fortress", "name": "Made Up Fortress"}]
+    rules = parse_rules(DEFAULT_RULES)
+    view.exits = [portal("31840")]
+    assert go(view, "fortress", rules=rules).target == "31840"
+    view.exits = [portal("31860")]
+    assert go(view, "fortress", rules=rules).target == "31850"
+
+
+def test_area_with_only_a_rule_and_no_rooms_is_mud() -> None:
+    """A rule alone does not choose a room."""
+    rules = parse_rules({"empty": [{"go": 700}]})
+    assert go(FakeMap(), "empty", rules=rules) == Plan("mud", None, "empty", "", "runto empty")
+
+
+# nop
+
+
+@pytest.mark.parametrize(
+    ("words", "kept", "flag"),
+    [
+        (["aylor", "nop"], ["aylor"], True),
+        (["nop", "aylor"], ["aylor"], True),
+        (["nop", "nop", "aylor"], ["aylor"], True),
+        (["aylor", "nop", "nop"], ["aylor"], True),
+        (["city", "nop", "aylor"], ["city", "nop", "aylor"], True),
+        (["nop"], ["nop"], True),
+        (["nop", "nop"], ["nop"], True),
+        (["NOP", "aylor"], ["NOP", "aylor"], False),
+        (["aylor", "Nop"], ["aylor", "Nop"], False),
+        (["aylor"], ["aylor"], False),
+    ],
+)
+def test_strip_nop(words: list[str], kept: list[str], flag: bool) -> None:
+    """Only a lower-case nop counts; leading and trailing ones go, a middle one stays."""
+    assert strip_nop(words) == (kept, flag)
+
+
+# notes
+
+
+def test_note_must_match_exactly() -> None:
+    """Case and surrounding spaces make a different note."""
+    view = FakeMap()
+    for text in ("Aylor", " aylor", "aylor "):
+        view.notes = {"10": text}
+        assert go(view, "aylor").via == "lowest"
+
+
+def test_note_step_runs_with_noportal() -> None:
+    """-n only drops the portal landing; the note step still runs."""
+    view = FakeMap()
+    view.notes["150"] = "aylor"
+    view.exits = [portal("10")]
+    plan = go(view, "aylor", noportal=True)
+    assert (plan.target, plan.via) == ("150", "note")
+
+
+def test_one_note_inside_and_one_outside_skip_the_step() -> None:
+    """Two rooms with the note anywhere in the map are ambiguous."""
+    view = FakeMap()
+    view.notes = {"10": "aylor", "150": "aylor"}
+    assert go(view, "aylor").via == "lowest"
+
+
+# area lookup
+
+
+def areas_of(*pairs: tuple[str, str]) -> list[dict[str, Any]]:
+    """Return made-up areas from uid and name pairs."""
+    return [{"uid": uid, "name": name} for uid, name in pairs]
+
+
+def test_find_area_keyword_folds_ascii_case() -> None:
+    """The keyword matches in any ASCII case."""
+    areas = areas_of(("zarea", "Made Up"))
+    assert find_area("ZAREA", areas) == areas[0]
+
+
+def test_find_area_keywords_differing_only_in_case_fall_to_the_name() -> None:
+    """Two keywords that fold together are not a keyword match."""
+    areas = areas_of(("Zed", "First Place"), ("zed", "Second Place"))
+    assert find_area("zed", areas) is None
+    assert find_area("second", areas) == areas[1]
+
+
+def test_find_area_unique_part_of_a_name() -> None:
+    """A unique substring of a name, in any ASCII case, finds the area."""
+    areas = areas_of(("a", "The Made Up Place"), ("b", "Other"))
+    assert find_area("MADE up", areas) == areas[0]
+
+
+@pytest.mark.parametrize(
+    ("arg", "pairs"),
+    [
+        ("the", (("a", "The A"), ("b", "The B"))),
+        ("made up", (("a", "Made Up"), ("b", "Made Up Two"))),
+        ("a\\_c", (("a", "abc"),)),
+        ("a_c", (("a", "Ac"),)),
+        ("\u00fc", (("a", "\u00dcber"),)),
+        ("zzz", (("a", "Place"),)),
+        ("", (("a", "Place"),)),
+        ("   ", (("a", "Place"),)),
+    ],
+)
+def test_find_area_no_match(arg: str, pairs: tuple[tuple[str, str], ...]) -> None:
+    """Ambiguous, literal-backslash, non-ASCII-case and empty arguments find nothing."""
+    assert find_area(arg, areas_of(*pairs)) is None
+
+
+def test_find_area_wildcards() -> None:
+    """``%`` matches any run and ``_`` one character, as in SQL LIKE."""
+    areas = areas_of(("a", "Abbbc"), ("b", "Other"))
+    assert find_area("a%c", areas) == areas[0]
+    assert find_area("a_c", areas_of(("a", "Abc"))) == {"uid": "a", "name": "Abc"}
+
+
+def test_ambiguous_name_goes_to_the_mud() -> None:
+    """An argument matching two names is not an area."""
+    view = FakeMap()
+    view.areas_list = areas_of(("a", "The A"), ("b", "The B"))
+    assert go(view, "the") == Plan("mud", None, None, "", "runto the")
+
+
+def test_lowest_room_without_a_name_is_mud() -> None:
+    """The lowest room or the area having an empty name chooses no room."""
+    view = FakeMap()
+    view.names["1"] = ""
+    assert go(view, "aylor") == Plan("mud", None, "aylor", "", "runto aylor")
+    view = FakeMap()
+    view.areas_list = [{"uid": "aylor", "name": ""}]
+    assert go(view, "aylor") == Plan("mud", None, "aylor", "", "runto aylor")
+
+
+@pytest.mark.parametrize("name", [None, "A Made Up Room"])
+def test_lowest_room_with_a_missing_name_is_used(name: str | None) -> None:
+    """A missing or None name passes: only an empty string fails."""
+    view = FakeMap()
+    view.names["1"] = name
+    plan = go(view, "aylor")
+    assert (plan.target, plan.via) == ("1", "lowest")

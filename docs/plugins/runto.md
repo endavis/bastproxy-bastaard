@@ -32,7 +32,7 @@ The map has to hold the areas and rooms. Import a MUSHclient map with
 
 | Command | What it does |
 | :--- | :--- |
-| `#bp.bastaard.runto.goto <area or room> [-n]` | Go to an area (keyword, name or part of a unique name) or a room number, sending the whole path to the MUD at once, like `#bp.client.mapper.goto`. `-n` or `--noportal` only stops the plugin from choosing a portal landing room for an area; the trip itself still uses portals and recalls, and for a room number `-n` changes nothing. |
+| `#bp.bastaard.runto.goto <area or room> [-n]` | Go to an area or a room number, sending the whole path to the MUD at once, like `#bp.client.mapper.goto`. The area is a keyword (any ASCII case), or text matching exactly one area name, where `%` and `_` act as wildcards, as in SQL LIKE; an argument matching two or more names is not an area. `-n` or `--noportal` only stops the plugin from choosing a portal landing room for an area; the trip itself still uses portals and recalls, and for a room number `-n` changes nothing. The lower-case word `nop` before or after the target does the same as `-n`. |
 | `#bp.bastaard.runto.walk <area or room> [-n]` | The same target choice, walking step by step, like `#bp.client.mapper.walkto`. `-n` works as for `goto`. |
 | `#bp.bastaard.runto.runto <area or room> [-n]` | Another name for `goto`. |
 | `#bp.bastaard.runto.setstart` | Make the current room the start room of its area. |
@@ -48,21 +48,24 @@ is sent, because the MUD's `runto` does not take room numbers.
 
 For `goto <area>` and `walk <area>` the plugin takes the first step that finds a room:
 
-1. The first unbounded clause of the area's rule that matches and has a `go` room.
-2. Unless `-n` / `--noportal`: a portal into the area that the character may use. Ties go to the lower
+1. Unless `-n` / `--noportal`: a portal into the area that the character may use. Ties go to the lower
    cost, then the lower room number.
-3. The one room of the area whose note is the area keyword.
-4. The area's entry in `startrooms`.
-5. The area's entrance: a room of the area that has an exit from a room of a different area.
+2. The one room in the whole map whose note is exactly the area keyword (case-sensitive, nothing
+   trimmed). It is used only when exactly one room has that note, and `-n` does not skip it.
+3. The area's entry in `startrooms`.
+4. The area's entrance: a room of the area that has an exit from a room of a different area.
    Exits from `*` and `**` (portals and recalls) and unexplored exits (to room `-1`) do not count.
    With several entrances the plugin picks the one with the cheapest mapper path from the current
    room (portals and recalls allowed, as the walk would use them); with no path to any of them, or
    with an unknown current room, it picks the lowest-numbered entrance.
-6. The lowest room number of the area, when the map has no entrance for it.
+5. The lowest room of the area, when the map has no entrance for it. The lowest is the lowest uid in
+   text order, so 100 comes before 99. No room is chosen when that room or the area has an empty
+   name.
 
-The rule applies only when the character is in another area, or in one the map does not know.
-Steps 2 to 6 then pass the room they found through the whole rule, so a portal landing or an
-entrance can still be moved by a clause. If no step finds a room, the plugin goes to Aylor recall and sends `runto <area>` to the MUD there.
+The room found goes through the rule of its own area when the character is in another area, or in
+one the map does not know. A clause with `go: null`, or no matching clause, keeps the room, and an
+unbounded `go` clause always moves it. If no step finds a room, the plugin goes to Aylor recall and
+sends `runto <area>` to the MUD there.
 
 A portal may be used when its level and tier requirement is met (`level + 10 * tier` against the
 portal's level, and the tier against its tier) and, for an item portal, the character carries the item (the carried portal list).
@@ -83,7 +86,7 @@ The `rules` setting holds JSON text: an object from an area keyword to a list of
 | `item` | The clause matches only while the character carries a portal item with exactly this name. |
 
 The first clause that matches the target room wins. A clause with neither `from` nor `to` is
-unbounded: it matches every room, and it is also the one used in step 1 above. When no clause
+unbounded: it matches every room. When no clause
 matches, the target is kept. Area keywords are lower case; a keyword in another case is folded.
 
 A mistake is rejected with a message that says where, such as
@@ -98,25 +101,47 @@ The defaults hold every rule of the Lua plugin, so each one can be seen and chan
 `dsr`, `paradise`) only kept the target, so they are not defaults.
 The default `startrooms` are `mistridge`, `zodiac`, `vlad`, `tirna` and `nottingham`.
 
-What changed from the Lua plugin:
+Notes on the ported defaults:
 
 - **Planes.** Lua's arcadia (10820-10835) and seven (10835-10869) overlapped at 10835 and the
   result depended on table order. Arcadia now ends at 10834, so 10835 goes to seven's own start.
 - **`nenukon`** was defined twice and the later one won, always returning 31784.
 - **`helegear`** used an undefined variable; it is ported to its intent, the target room.
 - **`rebellion`** was defined and never used, so it is not a default; it is the example below.
-- **Item portals.** Lua's `checkportal` created and deleted `*` portal exits as a side effect. The
-  plugin never changes exits for this. The Aardwolf mapper learns and tracks the portal items you
-  carry, and runto judges item rules and item portals by that carried list only.
-- **Carried portals only.** Ownership comes from the Aardwolf eq plugin's carried portal list, which
-  leaves out the vault and keyring. A saved rule with an `item` and a null `go`, such as the old
-  `sanctity`, still loads and keeps the target.
-- **Notes.** Only the target area's rooms are searched for a note, and exactly one must match.
-  A note on a room outside the area is not found.
-- **No rule, no room.** Where Lua did nothing, the plugin gets to Aylor recall and sends the MUD
-  `runto` there. The Lua plugin sent `runto` from anywhere; the owner approved the difference on
-  2026-12-10, because the MUD's `runto` only works from recall.
-- **Level check.** A portal is allowed at equal level, as the Aardwolf mapper does.
+
+## Differences from the original
+
+| Behaviour | Original | Port | Status |
+| :--- | :--- | :--- | :--- |
+| Vidblain | A target in `vidblain` always goes to 11910 and enters the hole, even from inside it; another Vidblain-set area goes by a hole-or-walk test on the current zone, with a Vidblain area list kept in a setting. | Through room 11910 and `enter hole`, then the rest is planned from the landing room. (#16) | Approved |
+| Portals | The word `nop` drops the portal step. | `-n` or `nop` drops only the portal-landing candidate. (#16) | Approved |
+| Portals | The plugin made and removed `*` portal exits to test items. | Ownership comes from the eq plugin's carried portals, which leave out the vault and keyring. A saved rule with an `item` and a null `go` still loads and keeps the target. (#16) | Approved |
+| Portals | A portal needs a level strictly above the character's level plus tier times ten, and a portal with no level is skipped. | A portal at equal level is allowed, and the tier check stays. (#16) | Approved |
+| Commands | `runto` (the default command), `addkey` (an empty stub), `setstart` and `gr` (go to a room number). | `goto`, `walk` and `runto`; `gr` is removed. (#16) | Approved |
+| Rules | Four item rules (`sanctity`, `blackrose`, `dsr`, `paradise`). | They are removed: they only kept the target. (#16) | Approved |
+| Steps | Portal, note, start room, lowest room. | The entrance step stays, and the step order stays as approved; rules now judge the chosen room. (#16) | Approved |
+| Error messages | It printed debug lines, and a failed area lookup printed a not-found line before sending `runto`. | The speedwalk fallback, "room ... is not in the map", and "the current room is not known". (#16) | Approved |
+| Area with no mapped room | Sent `runto <area>` from the current room. | Walks the aardwolf mapper's speedwalk for the area if one exists, else goes to Aylor recall (32418) and sends `runto <area>` on arrival; with no path to recall it reports that and sends nothing. Approved 2026-12-10, #94. | Approved |
+| Surface: execution | Ran the mapper's `goto` through the client. | Uses the mapper's `goto.start` and `walk.start`, with portals and recalls enabled. (owner, 2026-12-10, #16) | Approved |
+| Surface: options | Only the `nop` word, which stripped every leading and trailing `nop` (as many as the command had entries) and kept a lone one. | Adds `-n` and `--noportal`, and `strip_nop` strips every leading and trailing `nop` word but keeps a lone one. (owner, 2026-12-10, #16) | Approved |
+| Surface: rules as a setting | Rules were code. | Rules are a validated, user-editable JSON setting with first-match clauses; non-digit uids behave as that model implies. (owner, 2026-12-10, #16) | Approved |
+| Surface: `go` API | None. | Adds a `go` API entry point. (owner, 2026-12-10, #16) | Approved |
+| Surface: errors | A room not in the map, an unmapped start room and an unfinished GMCP status were a silent no-op or a script error; a failed area lookup printed a line and ran `runto`. | A room not in the map and an unknown current room give an error; an unmapped start room fails the walk; with no GMCP level the port assumes level 201, tier 0; a failed lookup takes the #94 fallback; `setstart` takes the zone from the map area, stores a number of 1 or more and validates it. (owner, 2026-12-10, #16) | Approved |
+| Surface: exits | Created a portal exit for an owned item and deleted the exit of an unowned one. | Never creates or removes an exit. (owner, 2026-12-10, #16) | Approved |
+| Surface: wording | Debug `print` lines. | Messages start with `runto:`, and the plan is logged at debug level. (owner, 2026-12-10, #16) | Approved |
+| Original bug: `helegear` | Tested a stale global instead of the room, so with the Gvozd portal it always returned 31721. | Keeps the rule's evident intent: the ranges around 30713 to 30748. (owner, 2026-12-10, #16) | Approved |
+| Original bug: `arcadia` | `arcadia` and `seven` overlapped at 10835, resolved by table order. | `arcadia` ends at 10834, so 10835 is always `seven`. (owner, 2026-12-10, #16) | Approved |
+| Arguments: numbers | A number was read with Lua `tonumber`, which also takes hex, exponent, decimal and negative forms. | Only a string of digits is a number. (owner, 2026-12-10, #16) | Approved |
+| Arguments: parsing | The raw trimmed argument string. | argparse words joined by one space, so internal spaces collapse and a word starting with `-` is an option. (owner, 2026-12-10, #16) | Approved |
+| Arguments: empty | An empty argument was tried as an area, then sent as `runto `. | An empty argument is rejected. (owner, 2026-12-10, #16) | Approved |
+| Arguments: `goto <number>` | `gr` went straight to the room number. | `goto <number>` tries the area lookup first, then the room. (owner, 2026-12-10, #16) | Approved |
+| Selection: areas | Areas came from the aarddb area table, including areas with no mapped room. | Areas come from the mapper's area list. (owner, 2026-12-10, #16) | Approved |
+| Selection: case | Start-room keys, rule keys and the `r.area` match were case-sensitive. | They are case-insensitive. (owner, 2026-12-10, #16) | Approved |
+| Selection: portal pick | The first matching `*` exit, with no ordering. | The lowest-cost portal into the area, then the room sort key. (owner, 2026-12-10, #16) | Approved |
+| Selection: rule trigger | Compared the GMCP `room.zone` with the target room's area. | Compares the map area of the current room, and applies the rule when the current room is unknown. (owner, 2026-12-10, #16) | Approved |
+| Selection: already here | Tested the room before any rule. | Tests after the rule has moved the target. (owner, 2026-12-10, #16) | Approved |
+| Selection: start rooms | A saved start-room table, then a hard-coded one. | One merged `startrooms` setting that defaults to the hard-coded five. (owner, 2026-12-10, #16) | Approved |
+| Selection: duplicates | `nenukon` and `helegear` were each listed twice, the function winning. | Each is listed once. (owner, 2026-12-10, #16) | Approved |
 
 ## I want to ...
 
@@ -134,10 +159,12 @@ What changed from the Lua plugin:
 
 ### not pick a portal landing room
 
-`-n` skips step 2 above for an area. The trip to the room it picks still uses portals and recalls,
-like the MUSHclient plugin, whose `nop` did the same:
+`-n` skips step 1 above for an area. The trip to the room it picks still uses portals and recalls,
+like the MUSHclient plugin, whose `nop` did the same. The lower-case word `nop` before or after
+the target works too:
 
 ```text
+#bp.bastaard.runto.goto aylor nop
 #bp.bastaard.runto.goto aylor --noportal
 #bp.bastaard.runto.walk aylor -n
 ```

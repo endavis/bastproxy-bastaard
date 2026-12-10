@@ -1,10 +1,12 @@
 """Pure target choice: which room an ``runto <area>`` or ``runto <room>`` walks to."""
 
+import re
+import string
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, Literal, Protocol
 
-from ._rules import Clause, apply_rule, area_entry
+from ._rules import Clause, apply_rule
 
 # The level, tier and serial checks mirror the Aardwolf mapper (aardwolf.mapper.libs) so runto
 # never picks a portal the mapper's requirement callback would then refuse; runto reads exits
@@ -13,9 +15,10 @@ ANYWHERE = ("*", "**")  # exits that leave from anywhere: portals and recalls
 DEFAULT_LEVEL = 201  # assumed when GMCP gives no level
 DEFAULT_TIER = 0  # assumed when GMCP gives no tier
 TIER_LEVELS = 10  # a tier counts as this many levels
+NOPORTAL_WORD = "nop"  # as a word of the command, the same as -n
 
 Action = Literal["walk", "here", "mud", "missing"]
-Via = Literal["rule", "portal", "note", "start", "entrance", "lowest", "room", ""]
+Via = Literal["portal", "note", "start", "entrance", "lowest", "room", ""]
 
 
 class MapView(Protocol):
@@ -33,8 +36,11 @@ class MapView(Protocol):
         """Return the uids of the rooms of an area."""
         ...
 
-    def note(self, uid: str) -> str | None:
-        """Return the note of a room, or None."""
+    def note_rooms(self, text: str) -> list[str]:
+        """Return the uids of every mapped room whose note equals ``text``.
+
+        The match is exact: case-sensitive, and the note is not trimmed.
+        """
         ...
 
     def portals(self) -> list[dict[str, Any]]:
@@ -84,19 +90,58 @@ def int_or(value: object, default: int) -> int:
     return default
 
 
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def _ascii_lower(text: str) -> str:
+    """Lower-case ASCII letters only, as SQLite's LOWER does."""
+    return text.translate(_ASCII_LOWER)
+
+
+def _like_pattern(arg: str) -> re.Pattern[str]:
+    """Return a pattern for SQL ``LIKE '%arg%'``: ``%`` and ``_`` are wildcards."""
+    parts = []
+    for char in arg:
+        if char == "%":
+            parts.append(".*")
+        elif char == "_":
+            parts.append(".")
+        else:
+            parts.append(re.escape(char))
+    return re.compile(".*" + "".join(parts) + ".*", re.IGNORECASE | re.ASCII | re.DOTALL)
+
+
 def find_area(arg: str, areas: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Find an area by keyword, then by exact name, then by a unique part of the name."""
-    text = arg.strip().casefold()
+    """Find an area by keyword, then by a part of its name; each must match exactly one area."""
+    text = arg.strip()
     if not text:
         return None
-    for area in areas:
-        if str(area.get("uid", "")).casefold() == text:
-            return area
-    for area in areas:
-        if str(area.get("name", "")).casefold() == text:
-            return area
-    found = [area for area in areas if text in str(area.get("name", "")).casefold()]
-    return found[0] if len(found) == 1 else None
+    wanted = _ascii_lower(text)
+    by_keyword = [area for area in areas if _ascii_lower(str(area.get("uid", ""))) == wanted]
+    if len(by_keyword) == 1:
+        return by_keyword[0]
+    pattern = _like_pattern(text)
+    by_name = [
+        area
+        for area in areas
+        if isinstance(area.get("name"), str) and pattern.fullmatch(area["name"])
+    ]
+    return by_name[0] if len(by_name) == 1 else None
+
+
+def strip_nop(words: list[str]) -> tuple[list[str], bool]:
+    """Return the words without leading or trailing ``nop`` words, and whether any is ``nop``.
+
+    The word is lower case only. A ``nop`` in the middle sets the flag and stays; a lone
+    ``nop`` stays as the target.
+    """
+    flag = NOPORTAL_WORD in words
+    kept = list(words)
+    while len(kept) > 1 and kept[0] == NOPORTAL_WORD:
+        kept.pop(0)
+    while len(kept) > 1 and kept[-1] == NOPORTAL_WORD:
+        kept.pop()
+    return kept, flag
 
 
 def _sort_key(uid: str) -> tuple[int, int, str]:
@@ -154,6 +199,19 @@ def _area_of(view: MapView, uid: str | None) -> str | None:
     return str(room["area"]).lower()
 
 
+def _lowest_area_room(view: MapView, rooms: list[str], area: dict[str, Any]) -> str | None:
+    """Return the lowest room of the area in text order, or None when it or the area has no name."""
+    if not rooms:
+        return None
+    uid = min(rooms)
+    if area.get("name") == "":
+        return None
+    room = view.room(uid)
+    if isinstance(room, dict) and room.get("name") == "":
+        return None
+    return uid
+
+
 def _best_portal(view: MapView, rooms: set[str], level: int, tier: int) -> str | None:
     """Return the landing room of the best allowed portal into the rooms, or None."""
     best: tuple[float, tuple[int, int, str]] | None = None
@@ -171,10 +229,9 @@ def _best_portal(view: MapView, rooms: set[str], level: int, tier: int) -> str |
     return landing
 
 
-def _note_room(view: MapView, rooms: list[str], keyword: str) -> str | None:
-    """Return the one room of the area whose note is the keyword, or None."""
-    wanted = keyword.strip().casefold()
-    found = [uid for uid in rooms if (view.note(uid) or "").strip().casefold() == wanted]
+def _note_room(view: MapView, keyword: str) -> str | None:
+    """Return the one mapped room whose note is exactly the keyword, or None."""
+    found = view.note_rooms(keyword)
     return found[0] if len(found) == 1 else None
 
 
@@ -211,13 +268,7 @@ def resolve_area(
 ) -> Plan:
     """Choose the room to walk to for an area; ``noportal`` only drops the portal landing."""
     keyword = str(area.get("uid", "")).lower()
-    clauses = rules.get(keyword, [])
-    apply = (current_area or "") != keyword
     owns = _Owns(view)
-    if apply:
-        entry = area_entry(clauses, owns)
-        if entry is not None:
-            return Plan("walk", entry, keyword, "rule")
     rooms = view.rooms_in(keyword)
     candidate: str | None = None
     via: Via = ""
@@ -225,18 +276,19 @@ def resolve_area(
         candidate = _best_portal(view, set(rooms), level, tier)
         via = "portal"
     if candidate is None:
-        candidate, via = _note_room(view, rooms, keyword), "note"
+        candidate, via = _note_room(view, str(area.get("uid", ""))), "note"
     if candidate is None and keyword in startrooms:
         candidate, via = str(startrooms[keyword]), "start"
     if candidate is None:
         candidate, via = _entrance_room(view, keyword, current), "entrance"
     if candidate is None:
-        candidate, via = lowest_room(rooms), "lowest"
+        candidate, via = _lowest_area_room(view, rooms, area), "lowest"
     if candidate is None:
         return Plan("mud", None, keyword, "")
-    if apply:
-        candidate = apply_rule(clauses, candidate, owns)
-    return Plan("walk", candidate, keyword, via)
+    room_area = _area_of(view, candidate) or keyword
+    if room_area != (current_area or ""):
+        candidate = apply_rule(rules.get(room_area, []), candidate, owns)
+    return Plan("walk", candidate, room_area, via)
 
 
 def resolve_room(
