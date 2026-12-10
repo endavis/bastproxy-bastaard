@@ -46,6 +46,8 @@ from ..libs import (
 MAPPER = "plugins.client.mapper"
 API_EQ_CARRIED = "plugins.aardwolf.eq:portal.list.carried"
 API_SPEEDWALK_GOTO = "plugins.aardwolf.mapper:speedwalk.goto"
+API_SPEEDWALK_RUN = "plugins.aardwolf.mapper:speedwalk.run"
+RECALL_ROOM = "32418"
 GMCP_LEVEL = "char.status.level"
 GMCP_TIER = "char.base.tier"
 EVENT_ROOM_ARRIVED = "ev_plugins.client.mapper_room_arrived"
@@ -55,19 +57,22 @@ EVENT_DISCONNECT = "ev_libs.net.mud_muddisconnect"
 
 @dataclass(frozen=True)
 class _Trip:
-    """A trip through the Vidblain hole: where to, how, and its stage.
+    """A pending trip: where to, how, its stage, and the mud command a recall trip sends.
 
     The stage is ``STAGE_HOLE`` while the character goes to the hole room and ``STAGE_VIDBLAIN``
-    once ``enter hole`` is sent, until the character lands in a Vidblain area.
+    once ``enter hole`` is sent, until the character lands in a Vidblain area. ``STAGE_RECALL``
+    is a trip to the Aylor recall room, where ``mud`` is sent on arrival.
     """
 
     target: str
     whole: bool
     stage: str = "hole"
+    mud: str = ""
 
 
 STAGE_HOLE = "hole"
 STAGE_VIDBLAIN = "vidblain"
+STAGE_RECALL = "recall"
 
 
 class _ApiMap(MapView):
@@ -272,6 +277,42 @@ class RuntoPlugin(BasePlugin):
             return False
         return bool(self.api(API_SPEEDWALK_GOTO)(target))
 
+    def _mud_fallback(
+        self, plan: Plan, arg: str, current: str | None, whole: bool
+    ) -> CommandResult:
+        """Handle an argument the map has no room for.
+
+        The mud's own ``runto`` only works from Aylor recall, so: walk the area's speedwalk route
+        when the aardwolf mapper has one; else send the command at once when already in the recall
+        room; else go to the recall room and send it on arrival; else send nothing.
+        """
+        self._pending = None
+        if self.api("libs.api:api.exists")(API_SPEEDWALK_RUN) and bool(
+            self.api(API_SPEEDWALK_RUN)(plan.area or arg.strip())
+        ):
+            return CommandResult(
+                True,
+                [f"runto: no mapped room for '{arg}'; walking the area's speedwalk route"],
+            )
+        if current == RECALL_ROOM:
+            self._send_to_mud(plan.mud)
+            return CommandResult(True, [f"runto: no mapped room for '{arg}'; sent '{plan.mud}'"])
+        if current is not None and (
+            self._map("path.get")(start=current, target=RECALL_ROOM, portals=True, recalls=True)
+            is not None
+        ):
+            self._pending = _Trip(RECALL_ROOM, whole, stage=STAGE_RECALL, mud=plan.mud)
+            if self._start(RECALL_ROOM, whole):
+                return CommandResult(
+                    True,
+                    [
+                        f"runto: no mapped room for '{arg}'; going to Aylor recall ({RECALL_ROOM}),"
+                        f" then sending '{plan.mud}'"
+                    ],
+                )
+            self._pending = None
+        return CommandResult(False, [f"runto: no mapped room for '{arg}'; no path to Aylor recall"])
+
     # going
 
     def _start(self, target: str, whole: bool) -> bool:
@@ -303,8 +344,7 @@ class RuntoPlugin(BasePlugin):
     def _act(self, plan: Plan, arg: str, current: str | None, whole: bool) -> CommandResult:
         """Carry out a plan."""
         if plan.action == "mud":
-            self._send_to_mud(plan.mud)
-            return CommandResult(True, [f"runto: no mapped room for '{arg}'; sent '{plan.mud}'"])
+            return self._mud_fallback(plan, arg, current, whole)
         if plan.action == "missing":
             return CommandResult(False, [f"runto: room {plan.target} is not in the map"])
         if plan.action == "here" or plan.target is None:
@@ -423,13 +463,18 @@ class RuntoPlugin(BasePlugin):
 
     @RegisterToEvent(event_name=EVENT_ROOM_ARRIVED)
     def _eventcb_room_arrived(self) -> None:
-        """Move a trip on: send `enter hole` at the hole room, start it once in Vidblain."""
+        """Move a trip on: enter the hole, start it in Vidblain, or send the runto at recall."""
         record = self._record()
         uid = record.get("uid")
         if uid is None:
             return
         uid = str(uid)
         if self._pending is None:
+            return
+        if self._pending.stage == STAGE_RECALL:
+            if uid == RECALL_ROOM:
+                pending, self._pending = self._pending, None
+                self._send_to_mud(pending.mud)
             return
         if self._pending.stage == STAGE_HOLE:
             if uid == HOLE_ROOM:
