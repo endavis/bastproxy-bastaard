@@ -54,7 +54,8 @@ owner's decision. A difference that is not in the table is a defect.
 ### Step 4: One test per original branch
 
 Write one test per original branch, named after the branch it covers, with inputs shaped like real
-MUD output (copied from a real session, not invented). Derive the tests from the original and the
+MUD output: the same line formats, colour codes and ordering as a real session, but with made-up
+names and values, never private data. Derive the tests from the original and the
 parity table, not from the port's own code or the same summary the port was written from.
 
 ### Step 5: Independent parity review

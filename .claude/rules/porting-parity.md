@@ -11,8 +11,8 @@ Self-check before porting or changing a ported plugin:
    parity table and approved by the owner? An unflagged "improvement" is a
    difference (#16).
 4. Does each original branch have its own test, named after it, with inputs
-   shaped like real MUD output? Tests derived from the same summary as the
-   port prove nothing (#17).
+   shaped like real MUD output (real formats, made-up names and values)?
+   Tests derived from the same summary as the port prove nothing (#17).
 5. Did the independent parity review run: a separate agent given only the
    original and the port, with the differences it listed in the PR body, each
    marked approved or fixed?
