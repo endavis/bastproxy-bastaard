@@ -633,3 +633,106 @@ def test_lowest_room_with_a_missing_name_is_used(name: str | None) -> None:
     view.names["1"] = name
     plan = go(view, "aylor")
     assert (plan.target, plan.via) == ("1", "lowest")
+
+
+# mutation-killing tests (#107)
+
+
+@pytest.mark.parametrize(
+    ("requirement", "level", "tier"),
+    [
+        ({"tier": 0}, 0, 0),  # no level: counts as 0, not None or 1
+        ({"level": 50}, 100, 0),  # no tier: counts as 0, not None
+        ({"level": 0}, 100, 0),  # no tier: counts as 0, not 1
+        ({}, 0, 0),
+    ],
+)
+def test_portal_requirement_without_a_key_counts_as_zero(
+    requirement: dict[str, int], level: int, tier: int
+) -> None:
+    """A requirement with no level or no tier asks for 0 of it."""
+    assert portal_allowed(requirement, level, tier, lambda _serial: False)
+
+
+def _cost_portal(touid: str, **extra: object) -> dict[str, Any]:
+    """Return a portal exit from ``*`` whose cost, if any, is in ``extra``."""
+    return {"fromuid": "*", "touid": touid, "dir": "x", **extra}
+
+
+@pytest.mark.parametrize("cost", [{}, {"cost": "cheap"}])
+def test_portal_without_a_usable_cost_counts_as_one(cost: dict[str, object]) -> None:
+    """A missing or non-numeric cost is 1, so it beats a portal costing 1.5."""
+    view = FakeMap()
+    view.exits = [_cost_portal("1", cost=1.5), _cost_portal("10", **cost)]
+    assert go(view, "aylor").target == "10"
+
+
+def test_entrance_costs_are_not_used_for_a_room_the_map_does_not_know() -> None:
+    """With a current room missing from the map, the lowest entrance wins over a cheaper one."""
+    view = FakeMap()
+    view.entrance_rooms["cougarian"] = ["647", "700"]
+    view.costs = {("99999", "647"): 9.0, ("99999", "700"): 1.0}
+    assert go(view, "cougarian", current="99999").target == "647"
+
+
+@pytest.mark.parametrize("text", ["none", "xxxx"])
+def test_find_area_without_a_uid_matches_no_keyword(text: str) -> None:
+    """An area with no uid is not matched by a keyword such as ``none``."""
+    assert find_area(text, [{"name": "Nameless"}]) is None
+
+
+def _resolve_area(view: FakeMap, area: dict[str, Any]) -> Plan:
+    """Resolve an area dict directly, from outside every area."""
+    return resolve_area(
+        area,
+        noportal=False,
+        view=view,
+        current_area=None,
+        rules={},
+        startrooms={},
+        level=100,
+        tier=0,
+    )
+
+
+@pytest.mark.parametrize("keyword", ["none", "xxxx"])
+def test_resolve_area_without_a_uid_has_no_rooms(keyword: str) -> None:
+    """An area with no uid has the empty keyword, not ``none``, so no room belongs to it."""
+    view = FakeMap()
+    view.rooms = {"7": keyword}
+    assert _resolve_area(view, {"name": "Nameless"}) == Plan("mud", None, "", "")
+
+
+@pytest.mark.parametrize("note", ["None", "XXXX"])
+def test_resolve_area_without_a_uid_matches_no_note(note: str) -> None:
+    """An area with no uid looks up the empty note, not ``None``."""
+    view = FakeMap()
+    view.notes = {"7": note}
+    assert _resolve_area(view, {"name": "Nameless"}).action == "mud"
+
+
+def test_resolve_room_without_an_area_has_no_plan_area() -> None:
+    """A room with no area gives Plan.area None, whatever the rules."""
+    view = FakeMap()
+    view.rooms["8"] = ""
+    plan = resolve_room("8", view=view, current_area=None, rules={})
+    assert plan == Plan("walk", "8", None, "room")
+
+
+def test_resolve_room_into_an_area_with_an_item_clause() -> None:
+    """The item clause of the room's area asks the view for the portal item."""
+    view = FakeMap()
+    rules = parse_rules({"cougarian": [{"item": "Icy Portal", "go": 14316}]})
+    plan = resolve_room("700", view=view, current_area=None, rules=rules)
+    assert plan == Plan("walk", "700", "cougarian", "room")
+    view.items = {"Icy Portal"}
+    plan = resolve_room("700", view=view, current_area=None, rules=rules)
+    assert plan == Plan("walk", "14316", "cougarian", "room")
+
+
+def test_resolve_room_plan_names_the_area_and_the_room_step() -> None:
+    """The plan carries the lower-case area keyword and ``via`` of ``room``."""
+    view = FakeMap()
+    view.rooms["700"] = "Cougarian"
+    plan = resolve_room("700", view=view, current_area="cougarian", rules={})
+    assert plan == Plan("walk", "700", "cougarian", "room")
