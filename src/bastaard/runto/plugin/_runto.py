@@ -340,7 +340,7 @@ class RuntoPlugin(BasePlugin):
             level=int_or(self._gmcp(GMCP_LEVEL), DEFAULT_LEVEL),
             tier=int_or(self._gmcp(GMCP_TIER), DEFAULT_TIER),
         )
-        log_to(self.plugin_id, logging.DEBUG, "runto %r: %s", arg, plan)
+        log_to([self.plugin_id], logging.DEBUG, "runto %r: %s", arg, plan)
         return self._act(plan, arg, current, whole)
 
     def _act(self, plan: Plan, arg: str, current: str | None, whole: bool) -> CommandResult:

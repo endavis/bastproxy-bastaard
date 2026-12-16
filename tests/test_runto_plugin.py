@@ -1,6 +1,7 @@
 """Tests for the runto plugin, with a stubbed API."""
 
 import ast
+import logging
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1447,6 +1448,24 @@ def test_the_plan_is_logged_at_debug(env: Env, monkeypatch: pytest.MonkeyPatch) 
     assert message.startswith("runto 'aylor': Plan(")
     assert "action='walk'" in message
     assert "target='1'" in message
+
+
+def test_the_debug_log_asks_for_the_plugin_logger(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real log_to is asked for the plugin's logger, not one-character names."""
+    from bastproxy.libs import logger as bplogger
+
+    asked: list[str] = []
+    real = bplogger.get_logger
+
+    def recording(name: str) -> logging.Logger:
+        asked.append(name)
+        return real(name)
+
+    monkeypatch.setattr(bplogger, "get_logger", recording)
+    env.walk("aylor")
+    assert asked == [PLUGIN_ID]
 
 
 def test_settings_are_read_for_this_plugin(env: Env) -> None:
