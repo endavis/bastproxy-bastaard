@@ -57,7 +57,7 @@ class FakeApi:
         self.summaries: list[dict[str, Any]] = []
         self.summary_calls: list[tuple[str, bool]] = []
         self.strip: Callable[[str], str] = lambda text: text
-        self.args: dict[str, Any] = {}
+        self.args: dict[str, Any] | None = {}
         self.all_calls: list[str] = []
 
     def __call__(self, name: str) -> Callable[..., Any]:
@@ -806,3 +806,112 @@ def test_find_falls_back_to_text_when_a_link_is_refused(env: Env) -> None:
     env.fake.summaries = [_entry("a\nb"), _entry("a gnarl")]
     lines = list(env.run(env.plugin._command_find, name=["a"]).message)
     assert "a\nb" in lines
+
+
+# mutation-triage gaps (#110)
+
+
+def test_args_none_is_no_arguments(env: Env) -> None:
+    """A command with no arguments from the core is handled as empty, not a crash."""
+    env.fake.args = None
+    result = env.plugin._find(exact=False)
+    assert not result.success
+    assert "give a mob name" in text(result)
+
+
+def test_room_text_without_area_or_with_unlisted_area(env: Env) -> None:
+    """A room with no area, or an area the list lacks, names no area or its keyword."""
+    env.fake.rooms["91"] = {"name": "Void"}
+    env.fake.rooms["92"] = {"name": "Lost Cave", "area": "gone"}
+    assert env.plugin._room_text("91") == "room 91 (Void, )"
+    assert env.plugin._room_text("92") == "room 92 (Lost Cave, gone)"
+
+
+def test_goto_area_reports_the_move(env: Env) -> None:
+    """Going to an area reports success and the lines of the move."""
+    result = env.run(env.plugin._command_goto, mob="a gnarl", area="mosswood", room="")
+    assert result.success is True
+    assert list(result.message) == ["moblookup: going to the area mosswood", "runto: going"]
+
+
+def test_goto_area_reports_a_failed_move(env: Env) -> None:
+    """A failed move to an area is a failed result with the runto lines."""
+    env.fake.go_result = (False, ["runto: no way"])
+    result = env.run(env.plugin._command_goto, mob="a gnarl", area="mosswood", room="")
+    assert result.success is False
+    assert list(result.message) == ["moblookup: going to the area mosswood", "runto: no way"]
+
+
+def test_go_mob_list_missing_api_names_the_kind(env: Env) -> None:
+    """The missing-API line names campaign or global quest."""
+    env.fake.missing.update({CP, GQ})
+    assert "campaign is not available" in text(env.run(env.plugin._command_cp, number=""))
+    assert "global quest is not available" in text(env.run(env.plugin._command_gq, number=""))
+
+
+def test_cp_whole_float_number_picks_that_mob(env: Env) -> None:
+    """The number 2.0 is mob 2."""
+    env.fake.cp = _mobs()
+    result = env.run(env.plugin._command_cp, number="2.0")
+    assert "campaign mob 2 of 3: a brook newt" in text(result)
+    assert env.fake.go_calls == ["mosswood"]
+
+
+def test_cp_no_mobs_is_success(env: Env) -> None:
+    """An empty list is reported as success."""
+    result = env.run(env.plugin._command_cp, number="")
+    assert result.success is True
+
+
+def test_cp_zero_message(env: Env) -> None:
+    """The error for zero says the number must be 1 or more."""
+    env.fake.cp = _mobs()
+    result = env.run(env.plugin._command_cp, number="0")
+    assert result.success is False
+    assert list(result.message) == ["moblookup: the number must be 1 or more, not 0"]
+
+
+def test_cp_prefers_the_uncoloured_name(env: Env) -> None:
+    """nocolorname is the name shown and used when the mob has one."""
+    env.fake.cp = [
+        {"name": "{c}a moss gnarl", "nocolorname": "a moss gnarl", "location": "mosswood"}
+    ]
+    env.fake.kills = [{"name": "a moss gnarl", "room_id": 12, "kills": 3}]
+    result = env.run(env.plugin._command_cp, number="")
+    assert next(iter(result.message)) == "moblookup: campaign mob 1 of 1: a moss gnarl - mosswood"
+    assert env.fake.kill_calls == [("a moss gnarl", True)]
+
+
+def test_cp_dead_marker_only_on_dead_mobs(env: Env) -> None:
+    """The header marks a dead mob and leaves a live mob unmarked."""
+    env.fake.cp = _mobs()
+    dead = env.run(env.plugin._command_cp, number="2")
+    live = env.run(env.plugin._command_cp, number="1")
+    assert next(iter(dead.message)) == (
+        "moblookup: campaign mob 2 of 3: a brook newt (dead) - The Mossy Wood"
+    )
+    assert next(iter(live.message)) == (
+        "moblookup: campaign mob 1 of 3: a moss gnarl - A Quiet Glade"
+    )
+
+
+def test_cp_area_location_goes_to_the_kill_room_there(env: Env) -> None:
+    """A mob whose location is an area goes to its kill room in that area."""
+    env.fake.cp = [{"name": "a moss gnarl", "location": "mosswood", "mobdead": False}]
+    env.fake.kills = [{"name": "a moss gnarl", "room_id": 12, "kills": 3}]
+    result = env.run(env.plugin._command_cp, number="")
+    assert env.fake.go_calls == ["12"]
+    assert "room 12 (A Quiet Glade Edge, The Mossy Wood)" in text(result)
+
+
+def test_find_statdb_missing_names_the_kill_list(env: Env) -> None:
+    """The missing-API line says the kill list is not available."""
+    env.fake.missing.add(SUMMARY)
+    result = env.run(env.plugin._command_find, name=["moss"])
+    assert text(result) == f"moblookup: the kill list is not available (needs {SUMMARY})"
+
+
+def test_find_several_matches_is_success(env: Env) -> None:
+    """A list of several matches is a successful result."""
+    env.fake.summaries = [_entry("a newt"), _entry("a bat")]
+    assert env.run(env.plugin._command_find, name=["a"]).success is True
