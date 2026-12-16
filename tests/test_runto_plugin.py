@@ -75,7 +75,8 @@ class FakeApi:
         self.carried: object = []
         self.carried_calls = 0
         self.gmcp: dict[str, Any] = {}
-        self.args: dict[str, Any] = {}
+        self.args: dict[str, Any] | None = {}
+        self.setting_gets: list[tuple[object, str]] = []
         self.record: dict[str, Any] = {}
         self.notes: dict[str, str] = {}
 
@@ -83,7 +84,7 @@ class FakeApi:
         """Return the fake for an API name."""
         table: dict[str, Callable[..., Any]] = {
             "plugins.core.settings:setting.add": self._setting_add,
-            "plugins.core.settings:setting.get": lambda pid, n: self.settings[n],
+            "plugins.core.settings:setting.get": self._setting_get,
             "plugins.core.settings:setting.set": self.setting_set,
             "plugins.core.commands:command.current.args.get": lambda: self.args,
             "plugins.core.events:event.current.record.get": lambda: self.record,
@@ -103,6 +104,10 @@ class FakeApi:
             "plugins.aardwolf.mapper:speedwalk.run": self._speedwalk_run,
         }
         return table[name]
+
+    def _setting_get(self, pid: object, name: str) -> object:
+        self.setting_gets.append((pid, name))
+        return self.settings[name]
 
     def _carried_get(self) -> object:
         self.carried_calls += 1
@@ -178,12 +183,20 @@ class Env:
     """The plugin under test with its fake API and captured mud and client lines."""
 
     def __init__(
-        self, plugin: "RuntoPlugin", fake: FakeApi, mud: list[str], client: list[str]
+        self,
+        plugin: "RuntoPlugin",
+        fake: FakeApi,
+        mud: list[str],
+        client: list[str],
+        mud_data: list["NetworkData"],
+        client_data: list["NetworkData"],
     ) -> None:
         self.plugin = plugin
         self.fake = fake
         self.mud = mud
         self.client = client
+        self.mud_data = mud_data
+        self.client_data = client_data
 
     def _run(
         self, command: Callable[[], "CommandResult"], words: tuple[str, ...], noportal: bool
@@ -216,16 +229,20 @@ def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake: FakeApi) -> Env
 
     mud: list[str] = []
     client: list[str] = []
+    mud_data: list[NetworkData] = []
+    client_data: list[NetworkData] = []
 
     class FakeMud:
         def __init__(self, message: "NetworkData") -> None:
             self.message = message
 
         def __call__(self) -> None:
+            mud_data.append(self.message)
             mud.extend(str(item.line) for item in self.message)
 
     class FakeClient(FakeMud):
         def __call__(self) -> None:
+            client_data.append(self.message)
             client.extend(str(item.line) for item in self.message)
 
     monkeypatch.setattr(_runto, "SendDataDirectlyToMud", FakeMud)
@@ -235,7 +252,7 @@ def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake: FakeApi) -> Env
     plugin.api = MagicMock(side_effect=fake)
     plugin._phook_init_plugin()
     plugin._phook_initialize()
-    return Env(plugin, fake, mud, client)
+    return Env(plugin, fake, mud, client, mud_data, client_data)
 
 
 @pytest.fixture
@@ -1269,3 +1286,196 @@ def test_second_mud_trip_sends_only_the_new_one(env: Env) -> None:
     env.runto("abc")
     arrive(env, RECALL)
     assert env.mud == ["runto abc"]
+
+
+# issue #109: behavior of the plugin's helpers, seen from outside
+
+
+def test_entrance_costs_ask_the_path_with_portals_and_recalls(env: Env) -> None:
+    """Every cost of an entrance is a path from the current room with portals and recalls on."""
+    env.fake.rooms["11"] = "aylor"
+    env.fake.exits = {"150": [{"touid": "11"}, {"touid": "10"}]}
+    env.fake.costs = {("5", "11"): 7.0}
+    env.walk("aylor", noportal=True)
+    assert ("5", "11", True, True) in env.fake.path_calls
+    assert all(call[2:] == (True, True) for call in env.fake.path_calls)
+
+
+@pytest.mark.parametrize("path", [{"steps": []}, {"cost": "far"}, {"cost": None}])
+def test_a_path_without_a_numeric_cost_has_no_cost(env: Env, path: dict[str, Any]) -> None:
+    """A path with no cost, or one that is not a number, gives no cost."""
+    from bastaard.runto.plugin._runto import _ApiMap
+
+    env.fake.paths["10"] = path
+    assert _ApiMap(env.plugin).path_cost("5", "10") is None
+
+
+def test_a_path_cost_is_a_float(env: Env) -> None:
+    """An integer cost reads as a float; no path reads as None."""
+    from bastaard.runto.plugin._runto import _ApiMap
+
+    env.fake.paths["10"] = {"cost": 3}
+    cost = _ApiMap(env.plugin).path_cost("5", "10")
+    assert cost == 3.0
+    assert isinstance(cost, float)
+    assert _ApiMap(env.plugin).path_cost("5", "11") is None
+
+
+def test_a_room_with_no_area_is_not_an_entrance_and_does_not_stop_the_index(env: Env) -> None:
+    """A no-area room listed first has no entrances of its own; later rooms are still indexed."""
+    from bastaard.runto.plugin._runto import _ApiMap
+
+    env.fake.rooms = {"7": "", **env.fake.rooms}
+    env.fake.exits = {"7": [{"touid": "1"}], "300": [{"touid": "10"}]}
+    assert _ApiMap(env.plugin).entrances("aylor") == ["10"]
+
+
+def test_speedwalk_fallback_asks_the_path_from_the_current_room(env: Env) -> None:
+    """The check for a mapped path starts at the current room with portals and recalls on."""
+    env.fake.speedwalk_present = True
+    env.goto("aylor")
+    assert env.fake.path_calls == [("5", "1", True, True)]
+
+
+def test_mud_fallback_asks_the_path_to_recall_from_the_current_room(env: Env) -> None:
+    """The path to the recall room starts at the current room with portals and recalls on."""
+    with_recall_path(env)
+    env.runto("xyz")
+    assert env.fake.path_calls == [("5", RECALL, True, True)]
+
+
+def test_hole_check_asks_the_path_from_the_current_room(env: Env) -> None:
+    """The hole check asks for the path with portals and recalls on."""
+    env.fake.paths["30"] = {"steps": []}
+    env.plugin._through_the_hole("5", "30")
+    assert env.fake.path_calls == [("5", "30", True, True)]
+
+
+def test_other_steps_are_not_the_hole(env: Env) -> None:
+    """The hole is the hole command from the hole room: neither half alone counts."""
+    env.fake.paths["30"] = {
+        "steps": [
+            {"fromuid": HOLE, "touid": "31", "dir": "n"},
+            {"fromuid": "5", "touid": "30", "dir": "enter hole"},
+        ]
+    }
+    assert env.plugin._through_the_hole("5", "30") is False
+    env.fake.paths["30"] = hole_path("30")
+    assert env.plugin._through_the_hole("5", "30") is True
+
+
+@pytest.mark.parametrize("path", [{}, {"cost": 1}])
+def test_a_path_without_steps_is_not_the_hole(env: Env, path: dict[str, Any]) -> None:
+    """A path with no steps does not use the hole."""
+    env.fake.paths["30"] = path
+    assert env.plugin._through_the_hole("5", "30") is False
+
+
+def test_entering_the_hole_at_once_reports_and_waits_for_vidblain(env: Env) -> None:
+    """In the hole room: the stage is the Vidblain one and the result says where it goes."""
+    from bastaard.runto.plugin._runto import STAGE_VIDBLAIN, _Trip
+
+    result = env.plugin._enter_hole(_Trip("30", True), HOLE)
+    assert result.success is True
+    assert result.message == ["runto: entering the hole on the way to 30"]
+    assert env.plugin._pending == _Trip("30", True, stage=STAGE_VIDBLAIN)
+
+
+def test_going_to_the_hole_reports_and_waits_for_the_hole_room(env: Env) -> None:
+    """Elsewhere: the leg to the hole room is the hole stage, whatever stage the trip had."""
+    from bastaard.runto.plugin._runto import STAGE_HOLE, STAGE_VIDBLAIN, _Trip
+
+    result = env.plugin._enter_hole(_Trip("30", False, stage=STAGE_VIDBLAIN), "5")
+    assert result.success is True
+    assert result.message == ["runto: going to the hole, then to 30"]
+    assert env.plugin._pending == _Trip("30", False, stage=STAGE_HOLE)
+    arrive(env, HOLE)
+    assert env.mud == ["enter hole"]
+
+
+def test_the_hole_leg_that_cannot_start_says_the_room_is_unknown(env: Env) -> None:
+    """When the leg to the hole room cannot start, the failure message is the unknown-room one."""
+    from bastaard.runto.plugin._runto import _Trip
+
+    env.fake.goto_result = False
+    result = env.plugin._enter_hole(_Trip("30", True), "5")
+    assert not result.success
+    assert result.message == ["runto: the current room is not known"]
+
+
+@pytest.mark.parametrize(
+    ("setting", "text"),
+    [("rules", '{"aylor": "nope"}'), ("startrooms", "[]")],
+)
+def test_invalid_settings_fail_with_the_message(env: Env, setting: str, text: str) -> None:
+    """A rules or start rooms setting that does not parse fails the trip and says why."""
+    env.fake.settings[setting] = text
+    result = env.plugin._go("aylor", False, True)
+    assert result.success is False
+    assert len(result.message) == 1
+    assert result.message[0].startswith("runto: the settings are not valid: ")
+    assert len(result.message[0]) > len("runto: the settings are not valid: ")
+    assert env.fake.gotos == []
+
+
+def test_tier_comes_from_gmcp(env: Env) -> None:
+    """A portal that needs tier 2 is used at tier 2 and skipped without a tier."""
+    env.fake.exits["*"] = [{"touid": "10", "cost": 1, "requirement": {"level": 1, "tier": 2}}]
+    env.fake.gmcp = {"char.status.level": 100, "char.base.tier": 2}
+    env.walk("aylor")
+    assert env.fake.walks[-1][0] == "10"
+    env.fake.gmcp = {"char.status.level": 100}
+    env.walk("aylor")
+    assert env.fake.walks[-1][0] == "1"
+
+
+def test_the_plan_is_logged_at_debug(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The DEBUG line reads runto '<arg>': <plan>."""
+    import logging
+
+    from bastaard.runto.plugin import _runto
+
+    records: list[tuple[int, str]] = []
+
+    def fake_log_to(sources: object, level: int, msg: object, *args: object) -> None:
+        records.append((level, str(msg) % args))
+
+    monkeypatch.setattr(_runto, "log_to", fake_log_to)
+    env.walk("aylor")
+    assert [level for level, _ in records] == [logging.DEBUG]
+    message = records[0][1]
+    assert message.startswith("runto 'aylor': Plan(")
+    assert "action='walk'" in message
+    assert "target='1'" in message
+
+
+def test_settings_are_read_for_this_plugin(env: Env) -> None:
+    """setting.get is asked for the plugin's own id."""
+    env.walk("aylor")
+    assert env.fake.setting_gets
+    assert {pid for pid, _ in env.fake.setting_gets} == {PLUGIN_ID}
+    assert {name for _, name in env.fake.setting_gets} == {"rules", "startrooms"}
+
+
+def test_lines_to_the_mud_are_owned_by_the_plugin(env: Env) -> None:
+    """A line sent to the mud carries the plugin's send owner id."""
+    env.fake.current = HOLE
+    env.runto("sendhian")
+    assert [data.owner_id for data in env.mud_data] == [f"{PLUGIN_ID}:send"]
+
+
+def test_client_notices_are_owned_by_the_plugin_and_have_no_preamble(env: Env) -> None:
+    """A notice carries the plugin's notice owner id and its line has no preamble."""
+    env.walk("sendhian")
+    arrive(env, HOLE)
+    env.fake.walk_result = False
+    arrive(env, "30", HOLE)
+    assert env.client == ["runto: could not start the walk to 40"]
+    assert [data.owner_id for data in env.client_data] == [f"{PLUGIN_ID}:notice"]
+    assert [line.preamble for data in env.client_data for line in data] == [False]
+
+
+def test_no_command_arguments_is_an_empty_dict(env: Env) -> None:
+    """When the arguments API returns None, the plugin reads no arguments."""
+    env.fake.args = None
+    assert env.plugin._args() == {}
