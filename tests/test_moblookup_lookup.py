@@ -166,3 +166,47 @@ def test_kill_room_none() -> None:
     """No kill room among the candidates, or no candidate, is no choice."""
     assert kill_room(["7", "8"], ["5"]) == Choice(None)
     assert kill_room([], ["5"]) == Choice(None)
+
+
+def test_pick_empty_list_message() -> None:
+    """Picking from nothing says so."""
+    with pytest.raises(ValueError, match=r"^there is nothing to pick from$"):
+        pick([], None)
+
+
+def test_merge_summaries_none_name_is_the_empty_name() -> None:
+    """A None name becomes the empty name, not the text ``none``."""
+    assert [mob.name for mob in merge_summaries([{"name": None}])] == [""]
+
+
+def test_merge_summaries_missing_name_is_the_empty_name() -> None:
+    """An entry with no name merges under the empty name."""
+    merged = merge_summaries([{"kills": 2}, {"name": "", "kills": 3}])
+    assert [(mob.name, mob.kills) for mob in merged] == [("", 5)]
+
+
+def test_merge_summaries_missing_counts_default_to_zero() -> None:
+    """An entry with only a name adds nothing to the counts."""
+    assert merge_summaries([{"name": "a gnarl"}]) == [MobSummary("a gnarl")]
+
+
+def test_merge_summaries_missing_counts_add_nothing_to_a_merge() -> None:
+    """A later entry without counts leaves the earlier counts as they are."""
+    merged = merge_summaries(
+        [
+            {"name": "a gnarl", "kills": 2, "xp_kills": 1, "total_xp": 30},
+            {"name": "A GNARL"},
+        ]
+    )
+    assert (merged[0].kills, merged[0].xp_kills, merged[0].total_xp) == (2, 1, 30)
+
+
+def test_merge_summaries_room_without_kills_counts_zero() -> None:
+    """A room entry with no kills adds no kills to that room."""
+    merged = merge_summaries(
+        [
+            {"name": "a gnarl", "rooms": [{"room_id": 7}]},
+            {"name": "a gnarl", "rooms": [{"room_id": 7, "kills": 4}, {"room_id": 9}]},
+        ]
+    )
+    assert merged[0].rooms == [(7, 4), (9, 0)]
