@@ -39,6 +39,7 @@ SHARED_SKILLS: tuple[str, ...] = (
     "perf-change",
     "ci-triage",
     "merge-pr",
+    "create-pr",
     "ghi-status",
     "implement-issue",
     "implement-issues",
@@ -47,6 +48,7 @@ SHARED_SKILLS: tuple[str, ...] = (
     "multi-adversarial-review",
     "report-template-bug",
     "port-plugin",
+    "create-issue",
 )
 
 # The marker that means Claude Code is wired in this project. Mirrors
