@@ -202,3 +202,60 @@ def test_startrooms_rejects_bad_values(value: str) -> None:
 def test_startrooms_parse() -> None:
     """Valid start rooms parse with lower case keys."""
     assert parse_startrooms('{"Zodiac": 15857}') == {"zodiac": 15857}
+
+
+def test_canonical_sorts_keys() -> None:
+    """The canonical text of a dict lists its keys in sorted order, whatever the input order."""
+    assert canonical({"b": 1, "a": 2}) == '{"a": 2, "b": 1}'
+    assert canonical({"a": 2, "b": 1}) == canonical({"b": 1, "a": 2})
+
+
+def test_canonical_escapes_with_lower_case_hex() -> None:
+    """A pipe is written as the lower case JSON escape, next to the quote and percent."""
+    assert canonical("a|b'c%d") == '"a\\u007cb\\u0027c\\u0025d"'
+
+
+@pytest.mark.parametrize("key", ["from", "to"])
+def test_room_zero_is_accepted_as_a_bound(key: str) -> None:
+    """Room 0 is a valid ``from`` or ``to``."""
+    clause = parse_rules({"a": [{key: 0, "go": 5}]})["a"][0]
+    assert (clause.low if key == "from" else clause.high) == 0
+
+
+def test_room_zero_is_accepted_as_go() -> None:
+    """Room 0 is a valid ``go``."""
+    assert parse_rules({"a": [{"go": 0}]})["a"][0].go == 0
+
+
+def test_bad_from_error_names_the_area_and_clause() -> None:
+    """A bad ``from`` is reported with the area and clause it belongs to."""
+    assert rules_problem('{"a": [{"go": 1, "from": "x"}]}').startswith(
+        "rules: area 'a' clause 1: 'from' must be a room number"
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("[]", "startrooms: the start rooms must be a JSON object of area keyword to room number"),
+        ('{" ": 5}', "startrooms: an area keyword is empty"),
+        (
+            '{"Zodiac": 0}',
+            "startrooms: area 'zodiac': the start room must be a positive room number",
+        ),
+    ],
+)
+def test_startrooms_problem_messages(value: str, message: str) -> None:
+    """Each start rooms mistake has its own message."""
+    assert startrooms_problem(value) == message
+
+
+def test_start_room_one_is_accepted() -> None:
+    """The smallest positive room, 1, is a valid start room."""
+    assert parse_startrooms({"a": 1}) == {"a": 1}
+
+
+def test_text_of_an_unencodable_value_is_its_str() -> None:
+    """A value JSON cannot encode converts to its plain text, for the validator to reject."""
+    assert rules_text({1, 2}) == "{1, 2}"
+    assert startrooms_text({1}) == "{1}"
